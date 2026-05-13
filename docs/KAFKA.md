@@ -14,17 +14,17 @@ Broker par défaut : `localhost:9092` (variable `KAFKA_BROKERS`, liste séparée
 | `notification.sent` | `payment-service`, `notification-service` | observabilité | `{ "event":"notification.sent", ... }` |
 | `account.created` | `auth-service` | `notification-service` | `{ "event":"account.created", "userId", "email", "role" }` |
 
-Les topics sont en général **auto-créés** lors du premier envoi si `KAFKA_AUTO_CREATE_TOPICS_ENABLE=true` (configuration Docker fournie).
+Les topics sont en général **auto-créés** lors du premier envoi si `KAFKA_AUTO_CREATE_TOPICS_ENABLE=true` sur le broker.
 
 ## Tests rapides
 
 - Vérifier les logs de `payment-service` après création d’une commande (consommation `order.created`).  
 - Vérifier les logs de `notification-service` (réception des événements + lignes `[NOTIF:...]`).
 
-## Docker
+## Démarrage
 
-```bash
-docker compose up -d
-```
+Lancez n'importe quel broker Kafka écoutant sur `localhost:9092` avec **auto-création des
+topics activée**. Les services Node se connecteront automatiquement au démarrage.
 
-Attendre quelques secondes que Kafka soit prêt avant de lancer les services Node.
+Le projet **tolère l'absence du broker** : si Kafka n'est pas joignable, les services
+fonctionnent en mode dégradé (les chemins REST + gRPC restent opérationnels).

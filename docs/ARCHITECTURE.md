@@ -22,8 +22,8 @@ flowchart TB
     N[Notification Service<br/>gRPC :50055<br/>RxDB]
   end
 
-  subgraph MQ[Bus événementiel]
-    K[(Kafka :9092)]
+  subgraph MQ[Bus événementiel optionnel]
+    K[(Kafka :9092 *)]
   end
 
   UI -->|REST /api/* + /graphql| GW
@@ -44,6 +44,9 @@ flowchart TB
   K -->|payment.completed| O
   K -->|order.created / payment.completed / stock.low / account.created| N
 ```
+
+\* Kafka est optionnel : sans broker, REST/gRPC continuent de fonctionner et les
+producteurs/consommateurs Kafka rejouent silencieusement.
 
 ## Flux principal — Achat
 

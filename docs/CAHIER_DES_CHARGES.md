@@ -44,7 +44,7 @@ API unifiant REST et GraphQL, avec un frontend React.
 - Exposition d'**APIs REST** propres et d'un endpoint **GraphQL** unifié.
 - Gestion de **bases indépendantes** : SQLite (Auth/Product/Order) et RxDB (Payment/Notification).
 - Sécurisation des échanges par **JWT** (signature, validation, rôles).
-- Organisation d'un projet distribué (Docker, scripts, documentation, tests).
+- Organisation d'un projet distribué (scripts, documentation, tests).
 
 ## 4. Étude des besoins
 
@@ -66,7 +66,7 @@ API unifiant REST et GraphQL, avec un frontend React.
 - **Scalabilité** : services sans état applicatif partagé, communication événementielle via Kafka.
 - **Maintenabilité** : code en ESM, séparation REST / gRPC / Kafka, scripts d'install et de dev unifiés.
 - **Performance** : SQLite local + RxDB mémoire pour latence faible ; gRPC pour les chemins critiques.
-- **Distribution** : `docker-compose` complet (profil `full`) pour exécuter toute la pile.
+- **Distribution** : commande unique `npm run dev` (concurrently) pour exécuter toute la pile.
 - **Tolérance aux erreurs** : tous les producteurs/consommateurs Kafka gèrent l'indisponibilité du broker.
 
 ## 5. Acteurs
@@ -337,21 +337,11 @@ Le frontend appelle la passerelle via le proxy Vite (`/api` → `http://localhos
 
 ## 14. Docker
 
-`docker-compose.yml` à la racine :
-
-- Services systématiquement présents : `zookeeper`, `kafka`.
-- Sous **profil `full`** : `auth-service`, `product-service`, `order-service`, `payment-service`,
-  `notification-service`, `api-gateway`, `frontend`.
-
-Commandes :
-
-```bash
-docker compose up -d                     # Kafka seul (mode dev local)
-docker compose --profile full up -d --build   # Pile complète conteneurisée
-```
-
-Chaque microservice dispose de son propre **Dockerfile** ; le frontend produit un build Vite servi
-par **Nginx**.
+Le cahier des charges initial mentionnait Docker comme **optionnel** (§ 14 « Docker (Optionnel) »).
+Sur la machine de développement utilisée, la virtualisation matérielle n'étant pas
+disponible, **les artefacts Docker n'ont pas été conservés** dans le dépôt final. Le projet
+fonctionne intégralement sans conteneurisation grâce à `npm run dev` (concurrently). Une
+conteneurisation peut être ajoutée ultérieurement sans modifier le code applicatif.
 
 ## 15. Organisation du dépôt
 
@@ -376,8 +366,7 @@ marketplace-microservices/
 ├── tests/
 │   ├── marketplace.http            # REST Client / Thunder Client
 │   └── marketplace.postman_collection.json
-├── docker-compose.yml
-├── package.json                    # scripts dev/install:all/seed/kafka
+├── package.json                    # scripts dev/install:all/seed/test:smoke
 └── README.md
 ```
 
@@ -419,7 +408,7 @@ marketplace-microservices/
 | 7 | Payment + Notification (RxDB + Kafka complet) | OK |
 | 8 | Frontend (client + vendeur + admin) | OK |
 | 9 | Tests Postman / REST / gRPC / Kafka | OK |
-| 10 | Documentation finale, Docker, livrables | OK |
+| 10 | Documentation finale, livrables | OK |
 
 ## 19. Démarrage rapide
 
@@ -428,16 +417,13 @@ marketplace-microservices/
 npm install                      # à la racine (concurrently)
 npm run install:all              # tous les sous-projets
 
-# 2. (Optionnel) Kafka via Docker
-docker compose up -d
-
-# 3. Démarrage de toute la pile
+# 2. Démarrage de toute la pile
 npm run dev                      # auth + product + order + payment + notif + gateway + front
 
-# 4. Jeu de données
+# 3. Jeu de données
 npm run seed
 
-# 5. Application
+# 4. Application
 open http://localhost:5173
 ```
 
@@ -453,6 +439,7 @@ Comptes de démo créés par `npm run seed` :
 
 Le projet implémente une marketplace e-commerce conforme aux principes des architectures
 microservices : **REST**, **GraphQL**, **gRPC**, **Kafka**, **bases indépendantes**,
-**sécurité JWT**, **communication événementielle**, **frontend dédié** et **déploiement Docker**.
-Il répond intégralement aux exigences fonctionnelles et techniques du mini-projet **SoA &
-Microservices**.
+**sécurité JWT**, **communication événementielle** et **frontend dédié**. Il répond
+intégralement aux exigences fonctionnelles et techniques du mini-projet **SoA &
+Microservices**. La conteneurisation Docker, mentionnée comme optionnelle dans le sujet,
+n'est pas livrée dans ce dépôt (machine de développement sans virtualisation matérielle).
