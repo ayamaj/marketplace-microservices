@@ -1,0 +1,48 @@
+syntax = "proto3";
+
+package payment;
+
+service PaymentService {
+  rpc ProcessPayment(PaymentRequest) returns (PaymentResponse);
+  rpc VerifyPayment(PaymentVerifyRequest) returns (PaymentVerifyResponse);
+  rpc GetPayment(PaymentId) returns (PaymentResponse);
+  rpc ListHistory(HistoryRequest) returns (HistoryResponse);
+}
+
+message PaymentRequest {
+  string order_id = 1;
+  double amount = 2;
+  string payment_method = 3;
+}
+
+message PaymentResponse {
+  bool success = 1;
+  string message = 2;
+  string id = 3;
+  string order_id = 4;
+  double amount = 5;
+  string status = 6;
+  string payment_method = 7;
+}
+
+message PaymentVerifyRequest {
+  string id = 1;
+}
+
+message PaymentVerifyResponse {
+  bool success = 1;
+  string message = 2;
+  string status = 3;
+}
+
+message PaymentId {
+  string id = 1;
+}
+
+message HistoryRequest {
+  int32 limit = 1;
+}
+
+message HistoryResponse {
+  repeated PaymentResponse payments = 1;
+}

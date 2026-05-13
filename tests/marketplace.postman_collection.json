@@ -1,0 +1,177 @@
+{
+  "info": {
+    "name": "Marketplace Microservices",
+    "_postman_id": "marketplace-microservices-collection",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "REST + GraphQL via la passerelle (http://localhost:8080)."
+  },
+  "variable": [
+    { "key": "host", "value": "http://localhost:8080" },
+    { "key": "token", "value": "" },
+    { "key": "userId", "value": "" },
+    { "key": "productId", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "Health",
+      "request": {
+        "method": "GET",
+        "url": { "raw": "{{host}}/health", "host": ["{{host}}"], "path": ["health"] }
+      }
+    },
+    {
+      "name": "Auth – Register client",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": { "raw": "{{host}}/auth/register", "host": ["{{host}}"], "path": ["auth", "register"] },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"username\": \"client1\",\n  \"email\": \"client@local.test\",\n  \"password\": \"client123\",\n  \"role\": \"client\"\n}"
+        }
+      }
+    },
+    {
+      "name": "Auth – Login",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const r = pm.response.json();",
+              "pm.collectionVariables.set('token', r.token);",
+              "pm.collectionVariables.set('userId', r.userId);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": { "raw": "{{host}}/auth/login", "host": ["{{host}}"], "path": ["auth", "login"] },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"client@local.test\",\n  \"password\": \"client123\"\n}"
+        }
+      }
+    },
+    {
+      "name": "Auth – Profile",
+      "request": {
+        "method": "GET",
+        "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+        "url": { "raw": "{{host}}/auth/profile", "host": ["{{host}}"], "path": ["auth", "profile"] }
+      }
+    },
+    {
+      "name": "Products – List",
+      "request": {
+        "method": "GET",
+        "url": { "raw": "{{host}}/products", "host": ["{{host}}"], "path": ["products"] }
+      }
+    },
+    {
+      "name": "Products – Search",
+      "request": {
+        "method": "GET",
+        "url": {
+          "raw": "{{host}}/products/search?q=laptop",
+          "host": ["{{host}}"],
+          "path": ["products", "search"],
+          "query": [{ "key": "q", "value": "laptop" }]
+        }
+      }
+    },
+    {
+      "name": "Cart – Add item",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": {
+          "raw": "{{host}}/cart/{{userId}}/items",
+          "host": ["{{host}}"],
+          "path": ["cart", "{{userId}}", "items"]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"productId\": \"{{productId}}\",\n  \"quantity\": 1,\n  \"unitPrice\": 100\n}"
+        }
+      }
+    },
+    {
+      "name": "Orders – Create",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": { "raw": "{{host}}/orders", "host": ["{{host}}"], "path": ["orders"] },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"userId\": \"{{userId}}\",\n  \"fromCart\": true\n}"
+        }
+      }
+    },
+    {
+      "name": "Orders – Mine",
+      "request": {
+        "method": "GET",
+        "url": {
+          "raw": "{{host}}/orders?userId={{userId}}",
+          "host": ["{{host}}"],
+          "path": ["orders"],
+          "query": [{ "key": "userId", "value": "{{userId}}" }]
+        }
+      }
+    },
+    {
+      "name": "Payments – History",
+      "request": {
+        "method": "GET",
+        "url": {
+          "raw": "{{host}}/payments/history",
+          "host": ["{{host}}"],
+          "path": ["payments", "history"]
+        }
+      }
+    },
+    {
+      "name": "GraphQL – products",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": { "raw": "{{host}}/graphql", "host": ["{{host}}"], "path": ["graphql"] },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"query\": \"query { products { id title price stock category } }\"\n}"
+        }
+      }
+    },
+    {
+      "name": "GraphQL – login mutation",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": { "raw": "{{host}}/graphql", "host": ["{{host}}"], "path": ["graphql"] },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"query\": \"mutation($e:String!,$p:String!){ login(email:$e, password:$p){ token role userId } }\",\n  \"variables\": { \"e\": \"client@local.test\", \"p\": \"client123\" }\n}"
+        }
+      }
+    },
+    {
+      "name": "GraphQL – myOrders",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Authorization", "value": "Bearer {{token}}" }
+        ],
+        "url": { "raw": "{{host}}/graphql", "host": ["{{host}}"], "path": ["graphql"] },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"query\": \"query { myOrders { id total status createdAt } }\"\n}"
+        }
+      }
+    }
+  ]
+}

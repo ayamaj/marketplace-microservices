@@ -1,0 +1,139 @@
+### Tests REST manuels (REST Client / Thunder Client)
+### Adapter @host si vous attaquez directement un microservice au lieu de la passerelle.
+
+@host = http://localhost:8080
+@adminEmail = admin@local.test
+@adminPassword = admin123
+@sellerEmail = seller@local.test
+@sellerPassword = seller123
+@clientEmail = client@local.test
+@clientPassword = client123
+
+### Health gateway
+GET {{host}}/health
+
+### Inscription admin
+POST {{host}}/auth/register
+Content-Type: application/json
+
+{
+  "username": "admin",
+  "email": "{{adminEmail}}",
+  "password": "{{adminPassword}}",
+  "role": "admin"
+}
+
+### Inscription vendeur
+POST {{host}}/auth/register
+Content-Type: application/json
+
+{
+  "username": "seller1",
+  "email": "{{sellerEmail}}",
+  "password": "{{sellerPassword}}",
+  "role": "seller"
+}
+
+### Inscription client
+POST {{host}}/auth/register
+Content-Type: application/json
+
+{
+  "username": "client1",
+  "email": "{{clientEmail}}",
+  "password": "{{clientPassword}}",
+  "role": "client"
+}
+
+### Connexion (récupérer le token, à coller dans @token ci-dessous)
+# @name login
+POST {{host}}/auth/login
+Content-Type: application/json
+
+{
+  "email": "{{clientEmail}}",
+  "password": "{{clientPassword}}"
+}
+
+@token = {{login.response.body.token}}
+@userId = {{login.response.body.userId}}
+
+### Profil
+GET {{host}}/auth/profile
+Authorization: Bearer {{token}}
+
+### Catégories
+GET {{host}}/categories
+
+### Création catégorie
+POST {{host}}/categories
+Content-Type: application/json
+
+{ "name": "Test" }
+
+### Création produit (en tant que vendeur connecté manuellement)
+POST {{host}}/products
+Content-Type: application/json
+
+{
+  "title": "Laptop demo",
+  "description": "16 Go RAM",
+  "price": 2500,
+  "stock": 5,
+  "category": "Électronique",
+  "sellerId": "REMPLACER_PAR_UN_SELLER_ID"
+}
+
+### Catalogue
+GET {{host}}/products
+
+### Recherche
+GET {{host}}/products/search?q=laptop
+
+### Ajout au panier
+POST {{host}}/cart/{{userId}}/items
+Content-Type: application/json
+
+{
+  "productId": "REMPLACER_PAR_UN_PRODUCT_ID",
+  "quantity": 1,
+  "unitPrice": 2500
+}
+
+### Valider la commande
+POST {{host}}/orders
+Content-Type: application/json
+
+{ "userId": "{{userId}}", "fromCart": true }
+
+### Liste commandes client
+GET {{host}}/orders?userId={{userId}}
+
+### Historique paiements
+GET {{host}}/payments/history
+
+### GraphQL — catalogue
+POST {{host}}/graphql
+Content-Type: application/json
+
+{
+  "query": "query { products { id title price stock category } }"
+}
+
+### GraphQL — login
+POST {{host}}/graphql
+Content-Type: application/json
+
+{
+  "query": "mutation($e:String!,$p:String!){ login(email:$e, password:$p){ token role userId } }",
+  "variables": { "e": "{{clientEmail}}", "p": "{{clientPassword}}" }
+}
+
+### GraphQL — mes commandes (Bearer requis)
+POST {{host}}/graphql
+Content-Type: application/json
+Authorization: Bearer {{token}}
+
+{
+  "query": "query { myOrders { id total status createdAt items { productId quantity unitPrice } } }"
+}

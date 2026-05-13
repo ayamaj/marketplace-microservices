@@ -1,0 +1,36 @@
+syntax = "proto3";
+
+package notification;
+
+service NotificationService {
+  rpc SendNotification(NotificationRequest) returns (NotificationResponse);
+  rpc ListNotifications(ListRequest) returns (ListResponse);
+}
+
+message NotificationRequest {
+  string type = 1;
+  string payload_json = 2;
+  string recipient_email = 3;
+}
+
+message NotificationResponse {
+  bool success = 1;
+  string message = 2;
+  string id = 3;
+}
+
+message ListRequest {
+  int32 limit = 1;
+}
+
+message ListResponse {
+  repeated NotificationEntry entries = 1;
+}
+
+message NotificationEntry {
+  string id = 1;
+  string type = 2;
+  string payload_json = 3;
+  string recipient_email = 4;
+  string created_at = 5;
+}
