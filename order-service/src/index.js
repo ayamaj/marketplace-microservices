@@ -18,6 +18,32 @@ const REST_PORT = Number(process.env.PORT || 3003);
 const GRPC_PORT = process.env.GRPC_PORT || '50053';
 const KAFKA_BROKERS = (process.env.KAFKA_BROKERS || 'localhost:9092').split(',');
 const GRPC_PRODUCT = process.env.GRPC_PRODUCT || 'localhost:50052';
+const NOTIFICATION_URL = process.env.NOTIFICATION_URL || 'http://localhost:3005';
+const PAYMENT_URL = process.env.PAYMENT_URL || 'http://localhost:3004';
+
+async function notifyDirect(type, payload, recipient) {
+  try {
+    await fetch(`${NOTIFICATION_URL}/notifications`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ type, payload, recipient: recipient || 'system@localhost' }),
+    });
+  } catch {
+    /* */
+  }
+}
+
+async function triggerPaymentRest({ orderId, amount, userEmail }) {
+  try {
+    await fetch(`${PAYMENT_URL}/payments`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ orderId, amount, paymentMethod: 'rest-auto', userEmail }),
+    });
+  } catch {
+    /* paiement optionnel si service down */
+  }
+}
 
 fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
 
@@ -83,11 +109,17 @@ async function ensureProducer() {
 
 async function publishOrderCreated(payload) {
   await ensureProducer();
-  if (!producerReady) return;
-  await producer.send({
-    topic: 'order.created',
-    messages: [{ value: JSON.stringify({ event: 'order.created', ...payload }) }],
-  });
+  if (!producerReady) return false;
+  try {
+    await producer.send({
+      topic: 'order.created',
+      messages: [{ value: JSON.stringify({ event: 'order.created', ...payload }) }],
+    });
+    return true;
+  } catch {
+    producerReady = false;
+    return false;
+  }
 }
 
 function setOrderStatus(id, status) {
@@ -189,7 +221,7 @@ function computeTotal(items) {
 }
 
 app.post('/orders', async (req, res) => {
-  const { userId, fromCart = true, items: bodyItems } = req.body || {};
+  const { userId, userEmail, fromCart = true, items: bodyItems } = req.body || {};
   if (!userId) return res.status(400).json({ error: 'userId requis' });
   let items = bodyItems;
   if (fromCart) {
@@ -223,12 +255,17 @@ app.post('/orders', async (req, res) => {
   ).run(id, userId, JSON.stringify(items), total, status);
   saveCart(userId, []);
   const row = db.prepare('SELECT * FROM orders WHERE id = ?').get(id);
-  await publishOrderCreated({
+  const kafkaOk = await publishOrderCreated({
     orderId: id,
     userId,
+    userEmail,
     total,
     items,
-  }).catch(() => {});
+  }).catch(() => false);
+  if (!kafkaOk) {
+    await notifyDirect('order.created', { orderId: id, userId, total, items }, userEmail);
+    triggerPaymentRest({ orderId: id, amount: total, userEmail }).catch(() => {});
+  }
   res.status(201).json({
     id: row.id,
     userId: row.user_id,
@@ -350,7 +387,11 @@ grpcServer.addService(orderProto.OrderService.service, {
        VALUES (?, ?, ?, ?, ?, datetime('now'))`
     ).run(id, user_id, JSON.stringify(arr), total, status);
     const row = db.prepare('SELECT * FROM orders WHERE id = ?').get(id);
-    await publishOrderCreated({ orderId: id, userId: user_id, total, items: arr }).catch(() => {});
+    const kafkaOk = await publishOrderCreated({ orderId: id, userId: user_id, total, items: arr }).catch(() => false);
+    if (!kafkaOk) {
+      await notifyDirect('order.created', { orderId: id, userId: user_id, total, items: arr }, '');
+      triggerPaymentRest({ orderId: id, amount: total, userEmail: '' }).catch(() => {});
+    }
     cb(null, orderGrpcRow(row));
   },
   GetOrder: (call, cb) => {

@@ -17,6 +17,19 @@ const JWT_SECRET = process.env.JWT_SECRET || 'dev-secret-change-in-production';
 const REST_PORT = Number(process.env.PORT || 3001);
 const GRPC_PORT = process.env.GRPC_PORT || '50051';
 const KAFKA_BROKERS = (process.env.KAFKA_BROKERS || 'localhost:9092').split(',');
+const NOTIFICATION_URL = process.env.NOTIFICATION_URL || 'http://localhost:3005';
+
+async function notifyDirect(type, payload, recipient) {
+  try {
+    await fetch(`${NOTIFICATION_URL}/notifications`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ type, payload, recipient: recipient || 'system@localhost' }),
+    });
+  } catch {
+    /* notification optionnelle */
+  }
+}
 
 fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
 
@@ -154,7 +167,9 @@ app.delete('/auth/user/:id', authMiddleware, (req, res) => {
 app.get('/health', (_, res) => res.json({ service: 'auth-service', ok: true }));
 
 let kafkaProducer = null;
+let kafkaProducerReady = false;
 async function publishAccountCreated(payload) {
+  let kafkaOk = false;
   try {
     const { Kafka } = await import('kafkajs');
     if (!kafkaProducer) {
@@ -167,22 +182,33 @@ async function publishAccountCreated(payload) {
       });
       kafkaProducer = kafka.producer();
       await kafkaProducer.connect();
+      kafkaProducerReady = true;
     }
-    await kafkaProducer.send({
-      topic: 'account.created',
-      messages: [
-        {
-          value: JSON.stringify({
-            event: 'account.created',
-            userId: payload.userId,
-            email: payload.email,
-            role: payload.role,
-          }),
-        },
-      ],
-    });
+    if (kafkaProducerReady) {
+      await kafkaProducer.send({
+        topic: 'account.created',
+        messages: [
+          {
+            value: JSON.stringify({
+              event: 'account.created',
+              userId: payload.userId,
+              email: payload.email,
+              role: payload.role,
+            }),
+          },
+        ],
+      });
+      kafkaOk = true;
+    }
   } catch {
-    /* Kafka optionnel au démarrage */
+    kafkaProducerReady = false;
+  }
+  if (!kafkaOk) {
+    await notifyDirect(
+      'account.created',
+      { userId: payload.userId, email: payload.email, role: payload.role },
+      payload.email
+    );
   }
 }
 

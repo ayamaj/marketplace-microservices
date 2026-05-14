@@ -14,6 +14,32 @@ const PROTO_PATH = path.join(__dirname, '../../proto/payment.proto');
 const REST_PORT = Number(process.env.PORT || 3004);
 const GRPC_PORT = process.env.GRPC_PORT || '50054';
 const KAFKA_BROKERS = (process.env.KAFKA_BROKERS || 'localhost:9092').split(',');
+const NOTIFICATION_URL = process.env.NOTIFICATION_URL || 'http://localhost:3005';
+const ORDER_URL = process.env.ORDER_URL || 'http://localhost:3003';
+
+async function notifyDirect(type, payload, recipient) {
+  try {
+    await fetch(`${NOTIFICATION_URL}/notifications`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ type, payload, recipient: recipient || 'system@localhost' }),
+    });
+  } catch {
+    /* */
+  }
+}
+
+async function markOrderPaidRest(orderId) {
+  try {
+    await fetch(`${ORDER_URL}/orders/${orderId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status: 'paid' }),
+    });
+  } catch {
+    /* */
+  }
+}
 
 const kafka = new Kafka({
   clientId: 'payment-service',
@@ -28,13 +54,18 @@ let producerReady = false;
 
 async function ensureProducer() {
   if (producerReady) return;
-  await producer.connect();
-  producerReady = true;
+  try {
+    await producer.connect();
+    producerReady = true;
+  } catch {
+    producerReady = false;
+  }
 }
 
 async function publishPaymentCompleted(payload) {
+  await ensureProducer();
+  if (!producerReady) return false;
   try {
-    await ensureProducer();
     await producer.send({
       topic: 'payment.completed',
       messages: [{ value: JSON.stringify({ event: 'payment.completed', ...payload }) }],
@@ -51,8 +82,11 @@ async function publishPaymentCompleted(payload) {
         },
       ],
     });
+    return true;
   } catch (e) {
     console.warn('[payment] kafka publish', e.message);
+    producerReady = false;
+    return false;
   }
 }
 
@@ -109,16 +143,25 @@ async function insertPayment({ orderId, amount, paymentMethod, status }) {
   return { id, order_id: orderId, amount, status, payment_method: paymentMethod };
 }
 
-async function processPaymentCore({ orderId, amount, paymentMethod }) {
+async function processPaymentCore({ orderId, amount, paymentMethod, userEmail }) {
   const status = 'completed';
   const row = await insertPayment({ orderId, amount, paymentMethod, status });
-  await publishPaymentCompleted({
+  const kafkaOk = await publishPaymentCompleted({
     paymentId: row.id,
     orderId,
     amount,
     status,
     paymentMethod,
+    userEmail,
   });
+  if (!kafkaOk) {
+    await notifyDirect(
+      'payment.success',
+      { paymentId: row.id, orderId, amount, status, paymentMethod },
+      userEmail
+    );
+    markOrderPaidRest(orderId).catch(() => {});
+  }
   return row;
 }
 
@@ -128,9 +171,9 @@ app.use(express.json());
 
 app.post('/payments', async (req, res) => {
   try {
-    const { orderId, amount, paymentMethod = 'card' } = req.body || {};
+    const { orderId, amount, paymentMethod = 'card', userEmail } = req.body || {};
     if (!orderId || amount == null) return res.status(400).json({ error: 'orderId et amount requis' });
-    const row = await processPaymentCore({ orderId, amount: Number(amount), paymentMethod });
+    const row = await processPaymentCore({ orderId, amount: Number(amount), paymentMethod, userEmail });
     res.status(201).json({
       id: row.id,
       orderId: row.order_id,
@@ -279,6 +322,7 @@ async function startKafkaConsumer() {
             orderId,
             amount: Number(total),
             paymentMethod: 'kafka-auto',
+            userEmail: data.userEmail,
           });
         } catch (e) {
           console.error('[payment] consumer error', e);
