@@ -17,6 +17,13 @@ function describe(n) {
   }
 }
 
+function typeBadge(type) {
+  if (type?.includes('payment')) return 'badge-success';
+  if (type?.includes('stock')) return 'badge-warn';
+  if (type?.includes('order')) return 'badge-primary';
+  return '';
+}
+
 export default function Notifications() {
   const { profile } = useAuth();
   const [items, setItems] = useState([]);
@@ -27,9 +34,10 @@ export default function Notifications() {
     if (!profile) return;
     setErr('');
     try {
-      const path = filter === 'mine'
-        ? `/notifications?recipient=${encodeURIComponent(profile.email)}`
-        : '/notifications';
+      const path =
+        filter === 'mine'
+          ? `/notifications?recipient=${encodeURIComponent(profile.email)}`
+          : '/notifications';
       const data = await api(path);
       setItems(data);
     } catch (e) {
@@ -41,28 +49,49 @@ export default function Notifications() {
     load();
   }, [profile?.id, filter]);
 
-  if (!profile) return <p className="muted">Connectez-vous pour voir vos notifications.</p>;
+  if (!profile) {
+    return (
+      <div className="card" style={{ textAlign: 'center', padding: '2.5rem' }}>
+        <h3>🔒 Connectez-vous</h3>
+        <p className="muted">Connectez-vous pour consulter vos notifications.</p>
+      </div>
+    );
+  }
 
   return (
     <div>
-      <h2>Notifications</h2>
-      <div className="row" style={{ marginBottom: '0.75rem' }}>
+      <div className="section-header">
+        <div>
+          <h2 className="section-title">Notifications</h2>
+          <p className="section-sub">
+            Suivez en temps réel les évènements liés à votre compte.
+          </p>
+        </div>
+        <span className="badge badge-primary">{items.length}</span>
+      </div>
+
+      <div className="toolbar">
         <select value={filter} onChange={(e) => setFilter(e.target.value)}>
           <option value="mine">Mes notifications</option>
           {profile.role === 'admin' && <option value="all">Toutes (admin)</option>}
         </select>
         <button type="button" className="btn" onClick={load}>
-          Rafraîchir
+          ↻ Rafraîchir
         </button>
       </div>
+
       {err && <div className="alert err">{err}</div>}
+
       {!items.length ? (
-        <p className="muted">
-          Aucune notification (assurez-vous que Kafka tourne pour recevoir des événements
-          automatiques, ou créez une commande).
-        </p>
+        <div className="card" style={{ textAlign: 'center', padding: '3rem 1.5rem' }}>
+          <div style={{ fontSize: '2.5rem' }}>🔔</div>
+          <h3 style={{ margin: '0.5rem 0' }}>Aucune notification</h3>
+          <p className="muted">
+            Créez un compte, passez une commande ou effectuez un paiement pour en générer.
+          </p>
+        </div>
       ) : (
-        <table className="card">
+        <table>
           <thead>
             <tr>
               <th>Date</th>
@@ -74,12 +103,12 @@ export default function Notifications() {
           <tbody>
             {items.map((n) => (
               <tr key={n.id}>
-                <td style={{ fontSize: '0.8rem' }}>{n.createdAt}</td>
+                <td className="muted" style={{ fontSize: '0.82rem' }}>{n.createdAt}</td>
                 <td>
-                  <span className="badge">{n.type}</span>
+                  <span className={`badge ${typeBadge(n.type)}`}>{n.type}</span>
                 </td>
                 <td>{describe(n)}</td>
-                <td style={{ fontSize: '0.8rem' }}>{n.recipient}</td>
+                <td className="muted" style={{ fontSize: '0.82rem' }}>{n.recipient}</td>
               </tr>
             ))}
           </tbody>

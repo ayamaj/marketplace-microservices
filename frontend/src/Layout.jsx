@@ -1,10 +1,13 @@
 import { Link, NavLink } from 'react-router-dom';
 import { useAuth } from './AuthContext.jsx';
 
-const linkStyle = ({ isActive }) => ({
-  fontWeight: isActive ? 700 : 500,
-  color: isActive ? 'var(--text)' : 'var(--muted)',
-});
+const navClass = ({ isActive }) => `nav-link${isActive ? ' active' : ''}`;
+
+function Initials({ name = '' }) {
+  const parts = name.trim().split(/\s+/).slice(0, 2);
+  const letters = parts.map((p) => p[0]?.toUpperCase() || '').join('') || '?';
+  return <span className="avatar">{letters}</span>;
+}
 
 export default function Layout({ children }) {
   const { profile, logout } = useAuth();
@@ -13,58 +16,77 @@ export default function Layout({ children }) {
     <div className="layout">
       <header className="nav">
         <Link to="/" className="brand">
-          Marketplace
+          <span className="brand-mark">M</span>
+          <span className="brand-text">Marketplace</span>
         </Link>
+
         <nav className="nav-links">
-          <NavLink to="/" style={linkStyle} end>
+          <NavLink to="/" className={navClass} end>
             Accueil
           </NavLink>
-          <NavLink to="/catalog" style={linkStyle}>
+          <NavLink to="/catalog" className={navClass}>
             Catalogue
           </NavLink>
-          <NavLink to="/cart" style={linkStyle}>
-            Panier
-          </NavLink>
-          <NavLink to="/orders" style={linkStyle}>
-            Commandes
-          </NavLink>
-          <NavLink to="/payments" style={linkStyle}>
-            Paiements
-          </NavLink>
-          <NavLink to="/notifications" style={linkStyle}>
-            Notifications
-          </NavLink>
-          <NavLink to="/profile" style={linkStyle}>
-            Profil
-          </NavLink>
+          {profile && (
+            <>
+              <NavLink to="/cart" className={navClass}>
+                Panier
+              </NavLink>
+              <NavLink to="/orders" className={navClass}>
+                Commandes
+              </NavLink>
+              <NavLink to="/payments" className={navClass}>
+                Paiements
+              </NavLink>
+              <NavLink to="/notifications" className={navClass}>
+                Notifications
+              </NavLink>
+            </>
+          )}
           {profile?.role === 'seller' && (
-            <NavLink to="/seller" style={linkStyle}>
+            <NavLink to="/seller" className={navClass}>
               Vendeur
             </NavLink>
           )}
           {profile?.role === 'admin' && (
-            <NavLink to="/admin" style={linkStyle}>
+            <NavLink to="/admin" className={navClass}>
               Admin
             </NavLink>
           )}
+        </nav>
+
+        <div className="row" style={{ gap: '0.4rem' }}>
           {!profile && (
             <>
-              <NavLink to="/login" style={linkStyle}>
+              <Link to="/login" className="btn btn-ghost btn-sm">
                 Connexion
-              </NavLink>
-              <NavLink to="/register" style={linkStyle}>
+              </Link>
+              <Link to="/register" className="btn btn-primary btn-sm">
                 Inscription
-              </NavLink>
+              </Link>
             </>
           )}
           {profile && (
-            <button type="button" className="btn" onClick={logout}>
-              Déconnexion ({profile.username})
-            </button>
+            <>
+              <Link to="/profile" className="nav-user" title="Mon profil">
+                <Initials name={profile.username || profile.email} />
+                <span style={{ fontSize: '0.85rem', fontWeight: 600 }}>
+                  {profile.username}
+                </span>
+              </Link>
+              <button type="button" className="btn btn-sm" onClick={logout}>
+                Déconnexion
+              </button>
+            </>
           )}
-        </nav>
+        </div>
       </header>
+
       <main>{children}</main>
+
+      <footer className="footer">
+        © {new Date().getFullYear()} Marketplace — Architecture microservices · Node.js · React
+      </footer>
     </div>
   );
 }
