@@ -1,52 +1,44 @@
 import express from 'express';
 import cors from 'cors';
-import path from 'path';
-import { fileURLToPath } from 'url';
 import bodyParser from 'body-parser';
 import { ApolloServer } from '@apollo/server';
 import { expressMiddleware } from '@apollo/server/express4';
 import { gql } from 'graphql-tag';
-import { createProxyMiddleware } from 'http-proxy-middleware';
-import * as grpc from '@grpc/grpc-js';
-import * as protoLoader from '@grpc/proto-loader';
 import jwt from 'jsonwebtoken';
+import {
+  authClient,
+  productClient,
+  orderClient,
+  cartClient,
+  paymentClient,
+  grpcCall,
+  mapGrpcProduct,
+  mapGrpcOrder,
+} from './grpc-clients.js';
+import { mountRestRoutes } from './rest-routes.js';
+import { resolveUserEmail } from '../../shared/user-email.mjs';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 8080);
 const JWT_SECRET = process.env.JWT_SECRET || 'dev-secret-change-in-production';
 const AUTH_URL = process.env.AUTH_URL || 'http://localhost:3001';
-const PRODUCT_URL = process.env.PRODUCT_URL || 'http://localhost:3002';
-const ORDER_URL = process.env.ORDER_URL || 'http://localhost:3003';
-const PAYMENT_URL = process.env.PAYMENT_URL || 'http://localhost:3004';
-const NOTIFICATION_URL = process.env.NOTIFICATION_URL || 'http://localhost:3005';
-const GRPC_AUTH = process.env.GRPC_AUTH || 'localhost:50051';
-const GRPC_PRODUCT = process.env.GRPC_PRODUCT || 'localhost:50052';
 
-const PROTO_DIR = path.join(__dirname, '../../proto');
-const authDef = protoLoader.loadSync(path.join(PROTO_DIR, 'auth.proto'), {
-  keepCase: true,
-  longs: String,
-  enums: String,
-  defaults: true,
-  oneofs: true,
-});
-const productDef = protoLoader.loadSync(path.join(PROTO_DIR, 'product.proto'), {
-  keepCase: true,
-  longs: String,
-  enums: String,
-  defaults: true,
-  oneofs: true,
-});
-const authProto = grpc.loadPackageDefinition(authDef).auth;
-const productProto = grpc.loadPackageDefinition(productDef).product;
-
-const authClient = new authProto.AuthService(`${GRPC_AUTH}`, grpc.credentials.createInsecure());
-const productClient = new productProto.ProductService(`${GRPC_PRODUCT}`, grpc.credentials.createInsecure());
-
-function grpcCall(client, method, request) {
-  return new Promise((resolve, reject) => {
-    client[method](request, (err, res) => (err ? reject(err) : resolve(res)));
-  });
+async function attachUserEmail(req) {
+  let email = String(req.user?.email || '').trim().toLowerCase();
+  if (!email) {
+    const h = req.headers.authorization;
+    if (h?.startsWith('Bearer ')) {
+      try {
+        const p = jwt.decode(h.slice(7));
+        email = String(p?.email || '').trim().toLowerCase();
+      } catch {
+        /* */
+      }
+    }
+  }
+  if (!email && req.user?.sub) {
+    email = await resolveUserEmail(req.user.sub, '');
+  }
+  if (email) req.user.email = email;
 }
 
 function authMiddleware(req, res, next) {
@@ -54,15 +46,17 @@ function authMiddleware(req, res, next) {
   if (!h?.startsWith('Bearer ')) return res.status(401).json({ error: 'Non autorisé' });
   const token = h.slice(7);
   grpcCall(authClient, 'ValidateToken', { token })
-    .then((r) => {
+    .then(async (r) => {
       if (!r.valid) return res.status(401).json({ error: 'Token invalide' });
-      req.user = { sub: r.user_id, role: r.role, email: r.email };
+      req.user = { sub: r.user_id, role: r.role, email: r.email || '' };
+      await attachUserEmail(req);
       next();
     })
-    .catch(() => {
+    .catch(async () => {
       try {
         const p = jwt.verify(token, JWT_SECRET);
-        req.user = { sub: p.sub, role: p.role, email: p.email };
+        req.user = { sub: p.sub, role: p.role, email: p.email || '' };
+        await attachUserEmail(req);
         next();
       } catch {
         res.status(401).json({ error: 'Token invalide' });
@@ -153,15 +147,14 @@ const resolvers = {
     },
     myOrders: async (_root, _args, ctx) => {
       if (!ctx.user) throw await gqlError('Authentification requise', 'UNAUTHENTICATED');
-      const r = await fetch(`${ORDER_URL}/orders?userId=${encodeURIComponent(ctx.user.id)}`);
-      const data = await r.json().catch(() => []);
-      return Array.isArray(data) ? data : [];
+      const r = await grpcCall(orderClient, 'ListOrders', { user_id: ctx.user.id });
+      return (r.orders || []).map(mapGrpcOrder).filter(Boolean);
     },
     order: async (_root, args, ctx) => {
       if (!ctx.user) throw await gqlError('Authentification requise', 'UNAUTHENTICATED');
-      const r = await fetch(`${ORDER_URL}/orders/${args.id}`);
-      if (!r.ok) return null;
-      const o = await r.json();
+      const r = await grpcCall(orderClient, 'GetOrder', { id: args.id });
+      const o = mapGrpcOrder(r);
+      if (!o) return null;
       if (ctx.user.role !== 'admin' && o.userId !== ctx.user.id) {
         throw await gqlError('Accès interdit', 'FORBIDDEN');
       }
@@ -170,19 +163,14 @@ const resolvers = {
   },
   Mutation: {
     register: async (_root, args) => {
-      const r = await fetch(`${AUTH_URL}/auth/register`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          username: args.username,
-          email: args.email,
-          password: args.password,
-          role: args.role || 'client',
-        }),
+      const r = await grpcCall(authClient, 'Register', {
+        username: args.username,
+        email: args.email,
+        password: args.password,
+        role: args.role || 'client',
       });
-      const data = await r.json().catch(() => ({}));
-      if (!r.ok) throw await gqlError(data.error || 'Inscription échouée');
-      return { id: data.id, username: data.username, email: data.email, role: data.role };
+      if (!r.success) throw await gqlError(r.message || 'Inscription échouée');
+      return { id: r.user_id, username: args.username, email: args.email, role: args.role || 'client' };
     },
     login: async (_root, args) => {
       const r = await grpcCall(authClient, 'Login', { email: args.email, password: args.password });
@@ -208,37 +196,41 @@ const resolvers = {
   },
 };
 
-function mapGrpcProduct(p) {
-  return {
-    id: p.id,
-    title: p.title,
-    description: p.description,
-    price: p.price,
-    stock: p.stock,
-    category: p.category,
-    sellerId: p.seller_id,
-    image: p.image,
-  };
-}
-
 const app = express();
 app.use(cors({ origin: true, credentials: true }));
+app.use(express.json({ limit: '10mb' }));
+app.use((err, req, res, next) => {
+  if (err instanceof SyntaxError && 'body' in err) {
+    return res.status(400).json({ error: 'Corps JSON invalide' });
+  }
+  next(err);
+});
 
-app.get('/health', (_req, res) => res.json({ service: 'api-gateway', ok: true }));
-
-function proxy(target, prefixes) {
-  return createProxyMiddleware({
-    target,
-    changeOrigin: true,
-    pathFilter: (path) => prefixes.some((p) => path === p || path.startsWith(`${p}/`) || path.startsWith(`${p}?`)),
+app.get('/', (_req, res) => {
+  res.json({
+    service: 'marketplace-api',
+    ok: true,
+    message: 'API Marketplace — interface web sur http://localhost:5173',
+    links: {
+      health: '/health',
+      graphql: '/graphql',
+      products: '/products',
+      authLogin: 'POST /auth/login',
+      frontend: 'http://localhost:5173',
+    },
   });
-}
+});
 
-app.use(proxy(AUTH_URL, ['/auth']));
-app.use(proxy(PRODUCT_URL, ['/products', '/categories', '/uploads']));
-app.use(proxy(ORDER_URL, ['/cart', '/orders']));
-app.use(proxy(PAYMENT_URL, ['/payments']));
-app.use(proxy(NOTIFICATION_URL, ['/notifications']));
+app.get('/health', (_req, res) =>
+  res.json({
+    service: 'api-gateway',
+    ok: true,
+    grpc: true,
+    kafka: process.env.KAFKA_ENABLED !== 'false',
+  })
+);
+
+mountRestRoutes(app, { authMiddleware, adminOnly });
 
 app.delete('/admin/auth/user/:id', authMiddleware, adminOnly, async (req, res) => {
   const r = await fetch(`${AUTH_URL}/auth/user/${req.params.id}`, {
@@ -275,8 +267,8 @@ async function bootstrap() {
   );
 
   app.listen(PORT, () => {
-    console.log(`API Gateway REST+proxy http://localhost:${PORT}`);
-    console.log(`GraphQL http://localhost:${PORT}/graphql`);
+    console.log(`API Gateway REST (gRPC) http://localhost:${PORT}`);
+    console.log(`GraphQL (gRPC) http://localhost:${PORT}/graphql`);
   });
 }
 

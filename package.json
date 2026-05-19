@@ -5,12 +5,25 @@
   "description": "Marketplace e-commerce microservices (Node.js)",
   "scripts": {
     "install:all": "npm install --prefix auth-service && npm install --prefix product-service && npm install --prefix order-service && npm install --prefix payment-service && npm install --prefix notification-service && npm install --prefix api-gateway && npm install --prefix frontend",
-    "dev": "concurrently -k -n auth,product,order,payment,notif,gateway,front -c blue,green,yellow,magenta,cyan,red,white \"npm --prefix auth-service start\" \"npm --prefix product-service start\" \"npm --prefix order-service start\" \"npm --prefix payment-service start\" \"npm --prefix notification-service start\" \"npm --prefix api-gateway start\" \"npm --prefix frontend run dev\"",
-    "dev:backend": "concurrently -k -n auth,product,order,payment,notif,gateway -c blue,green,yellow,magenta,cyan,red \"npm --prefix auth-service start\" \"npm --prefix product-service start\" \"npm --prefix order-service start\" \"npm --prefix payment-service start\" \"npm --prefix notification-service start\" \"npm --prefix api-gateway start\"",
+    "kafka:up": "node scripts/kafka-native-up.mjs",
+    "kafka:down": "node scripts/kafka-native-down.mjs",
+    "kafka:reset": "node scripts/kafka-reset.mjs",
+    "kafka:wait": "node scripts/wait-kafka.mjs",
+    "kafka:docker:up": "docker compose up -d kafka",
+    "kafka:docker:down": "docker compose down",
+    "dev": "cross-env KAFKA_ENABLED=false KAFKAJS_NO_PARTITIONER_WARNING=1 concurrently -k -n auth,product,order,payment,notif,gateway,front -c blue,green,yellow,magenta,cyan,red,white \"npm --prefix auth-service start\" \"npm --prefix product-service start\" \"npm --prefix order-service start\" \"npm --prefix payment-service start\" \"npm --prefix notification-service start\" \"npm --prefix api-gateway start\" \"npm --prefix frontend run dev\"",
+    "dev:kafka": "cross-env KAFKA_ENABLED=true KAFKAJS_NO_PARTITIONER_WARNING=1 concurrently -k -n auth,product,order,payment,notif,gateway,front -c blue,green,yellow,magenta,cyan,red,white \"npm --prefix auth-service start\" \"npm --prefix product-service start\" \"npm --prefix order-service start\" \"npm --prefix payment-service start\" \"npm --prefix notification-service start\" \"npm --prefix api-gateway start\" \"npm --prefix frontend run dev\"",
+    "dev:local": "npm run dev",
+    "dev:full": "node scripts/dev-full.mjs",
+    "dev:backend": "cross-env KAFKA_ENABLED=false KAFKAJS_NO_PARTITIONER_WARNING=1 concurrently -k -n auth,product,order,payment,notif,gateway -c blue,green,yellow,magenta,cyan,red \"npm --prefix auth-service start\" \"npm --prefix product-service start\" \"npm --prefix order-service start\" \"npm --prefix payment-service start\" \"npm --prefix notification-service start\" \"npm --prefix api-gateway start\"",
     "seed": "node scripts/seed.mjs",
     "test:smoke": "node scripts/smoke-test.mjs"
   },
+  "dependencies": {
+    "kafkajs": "^2.2.4"
+  },
   "devDependencies": {
-    "concurrently": "^9.1.0"
+    "concurrently": "^9.1.0",
+    "cross-env": "^7.0.3"
   }
 }

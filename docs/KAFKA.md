@@ -23,8 +23,21 @@ Les topics sont en général **auto-créés** lors du premier envoi si `KAFKA_AU
 
 ## Démarrage
 
-Lancez n'importe quel broker Kafka écoutant sur `localhost:9092` avec **auto-création des
-topics activée**. Les services Node se connecteront automatiquement au démarrage.
+**Sans Docker** (Kafka **4.0.2**, KRaft) :
 
-Le projet **tolère l'absence du broker** : si Kafka n'est pas joignable, les services
-fonctionnent en mode dégradé (les chemins REST + gRPC restent opérationnels).
+```bash
+cd marketplace-microservices
+npm run kafka:up      # télécharge + démarre localhost:9092
+npm run dev:kafka     # microservices avec événements Kafka
+```
+
+**Avec Docker** : `npm run kafka:docker:up` puis `npm run dev:kafka` (image `apache/kafka:4.0.2`).
+
+Réinstallation propre (ex. mise à jour 3.x → 4.x) : `npm run kafka:reset` puis `npm run kafka:up`.
+
+> **Windows** : si le chemin du projet contient des **espaces** (ex. `C:\Users\Aya majdoub\...`),
+> les scripts natifs gèrent les guillemets automatiquement. En cas d’échec persistant, déplacez
+> le projet vers un dossier sans espace ou utilisez Docker.
+
+Lancez un broker avec **auto-création des topics** activée. Le projet **tolère l’absence du broker** :
+mode dégradé REST + gRPC (`KAFKA_ENABLED=false` dans `npm run dev`).

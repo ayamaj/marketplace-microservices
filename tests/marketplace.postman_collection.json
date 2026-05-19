@@ -1,9 +1,9 @@
 {
   "info": {
-    "name": "Marketplace Microservices",
-    "_postman_id": "marketplace-microservices-collection",
+    "name": "Marketplace E-commerce",
+    "_postman_id": "marketplace-ecommerce-collection",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
-    "description": "REST + GraphQL via la passerelle (http://localhost:8080)."
+    "description": "Tests API de la boutique Marketplace (passerelle http://localhost:8080)."
   },
   "variable": [
     { "key": "host", "value": "http://localhost:8080" },

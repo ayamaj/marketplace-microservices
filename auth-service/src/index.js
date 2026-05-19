@@ -9,6 +9,8 @@ import jwt from 'jsonwebtoken';
 import { v4 as uuidv4 } from 'uuid';
 import * as grpc from '@grpc/grpc-js';
 import * as protoLoader from '@grpc/proto-loader';
+import { KAFKA_ENABLED, KAFKA_BROKERS } from '../../shared/kafka.mjs';
+import { sendNotification, normalizeEmail } from '../../shared/notify.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PROTO_PATH = path.join(__dirname, '../../proto/auth.proto');
@@ -16,21 +18,6 @@ const DB_PATH = process.env.AUTH_DB_PATH || path.join(__dirname, '../data/auth.d
 const JWT_SECRET = process.env.JWT_SECRET || 'dev-secret-change-in-production';
 const REST_PORT = Number(process.env.PORT || 3001);
 const GRPC_PORT = process.env.GRPC_PORT || '50051';
-const KAFKA_BROKERS = (process.env.KAFKA_BROKERS || 'localhost:9092').split(',');
-const NOTIFICATION_URL = process.env.NOTIFICATION_URL || 'http://localhost:3005';
-
-async function notifyDirect(type, payload, recipient) {
-  try {
-    await fetch(`${NOTIFICATION_URL}/notifications`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ type, payload, recipient: recipient || 'system@localhost' }),
-    });
-  } catch {
-    /* notification optionnelle */
-  }
-}
-
 fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
 
 const db = new Database(DB_PATH);
@@ -118,6 +105,13 @@ app.get('/auth/users', authMiddleware, (req, res) => {
   res.json(rows);
 });
 
+/** Email par id — utilisé par product/notification (réseau interne). */
+app.get('/internal/users/:id/email', (req, res) => {
+  const row = db.prepare('SELECT email FROM users WHERE id = ?').get(req.params.id);
+  if (!row) return res.status(404).json({ error: 'Utilisateur introuvable' });
+  res.json({ email: row.email });
+});
+
 app.get('/auth/profile', authMiddleware, (req, res) => {
   const row = db.prepare('SELECT id, username, email, role, email_verified FROM users WHERE id = ?').get(req.user.sub);
   if (!row) return res.status(404).json({ error: 'Utilisateur introuvable' });
@@ -169,16 +163,24 @@ app.get('/health', (_, res) => res.json({ service: 'auth-service', ok: true }));
 let kafkaProducer = null;
 let kafkaProducerReady = false;
 async function publishAccountCreated(payload) {
+  const email = normalizeEmail(payload.email);
+  const accountPayload = { userId: payload.userId, email, role: payload.role };
+  await sendNotification('account.created', accountPayload, email);
+
   let kafkaOk = false;
+  if (!KAFKA_ENABLED) {
+    return;
+  }
   try {
-    const { Kafka } = await import('kafkajs');
+    const { Kafka, logLevel } = await import('kafkajs');
     if (!kafkaProducer) {
       const kafka = new Kafka({
         clientId: 'auth-service',
         brokers: KAFKA_BROKERS,
-        connectionTimeout: 4000,
-        requestTimeout: 15000,
-        retry: { initialRetryTime: 200, retries: 3 },
+        connectionTimeout: 3000,
+        requestTimeout: 8000,
+        retry: { initialRetryTime: 100, retries: 1 },
+        logLevel: logLevel.NOTHING,
       });
       kafkaProducer = kafka.producer();
       await kafkaProducer.connect();
@@ -202,13 +204,6 @@ async function publishAccountCreated(payload) {
     }
   } catch {
     kafkaProducerReady = false;
-  }
-  if (!kafkaOk) {
-    await notifyDirect(
-      'account.created',
-      { userId: payload.userId, email: payload.email, role: payload.role },
-      payload.email
-    );
   }
 }
 
@@ -255,7 +250,11 @@ grpcServer.addService(authProto.AuthService.service, {
       publishAccountCreated({ userId: id, email, role }).catch(() => {});
       cb(null, { success: true, message: 'ok', user_id: id });
     } catch (e) {
-      cb(null, { success: false, message: String(e.message || e), user_id: '' });
+      const msg = String(e.message || e);
+      if (msg.includes('UNIQUE')) {
+        return cb(null, { success: false, message: 'Email ou nom d\'utilisateur déjà utilisé', user_id: '' });
+      }
+      cb(null, { success: false, message: msg, user_id: '' });
     }
   },
   Login: (call, cb) => {

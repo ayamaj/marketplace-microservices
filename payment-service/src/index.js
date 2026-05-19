@@ -7,27 +7,15 @@ import * as grpc from '@grpc/grpc-js';
 import * as protoLoader from '@grpc/proto-loader';
 import { createRxDatabase } from 'rxdb';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
-import { Kafka } from 'kafkajs';
+import { createKafka, logKafkaMode, ensureKafkaTopics } from '../../shared/kafka.mjs';
+import { sendNotification, normalizeEmail } from '../../shared/notify.mjs';
+import { resolveUserEmail } from '../../shared/user-email.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PROTO_PATH = path.join(__dirname, '../../proto/payment.proto');
 const REST_PORT = Number(process.env.PORT || 3004);
 const GRPC_PORT = process.env.GRPC_PORT || '50054';
-const KAFKA_BROKERS = (process.env.KAFKA_BROKERS || 'localhost:9092').split(',');
-const NOTIFICATION_URL = process.env.NOTIFICATION_URL || 'http://localhost:3005';
 const ORDER_URL = process.env.ORDER_URL || 'http://localhost:3003';
-
-async function notifyDirect(type, payload, recipient) {
-  try {
-    await fetch(`${NOTIFICATION_URL}/notifications`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ type, payload, recipient: recipient || 'system@localhost' }),
-    });
-  } catch {
-    /* */
-  }
-}
 
 async function markOrderPaidRest(orderId) {
   try {
@@ -41,19 +29,13 @@ async function markOrderPaidRest(orderId) {
   }
 }
 
-const kafka = new Kafka({
-  clientId: 'payment-service',
-  brokers: KAFKA_BROKERS,
-  connectionTimeout: 4000,
-  requestTimeout: 15000,
-  retry: { initialRetryTime: 200, retries: 3 },
-});
-const producer = kafka.producer();
-const consumer = kafka.consumer({ groupId: 'payment-service-orders' });
+const kafka = createKafka('payment-service');
+const producer = kafka?.producer();
+const consumer = kafka?.consumer({ groupId: 'payment-service-orders' });
 let producerReady = false;
 
 async function ensureProducer() {
-  if (producerReady) return;
+  if (!producer || producerReady) return;
   try {
     await producer.connect();
     producerReady = true;
@@ -143,23 +125,22 @@ async function insertPayment({ orderId, amount, paymentMethod, status }) {
   return { id, order_id: orderId, amount, status, payment_method: paymentMethod };
 }
 
-async function processPaymentCore({ orderId, amount, paymentMethod, userEmail }) {
+async function processPaymentCore({ orderId, amount, paymentMethod, userEmail, userId }) {
   const status = 'completed';
   const row = await insertPayment({ orderId, amount, paymentMethod, status });
-  const kafkaOk = await publishPaymentCompleted({
+  const email = await resolveUserEmail(userId, userEmail);
+  const payPayload = {
     paymentId: row.id,
     orderId,
     amount,
     status,
     paymentMethod,
-    userEmail,
-  });
+    userEmail: email,
+    userId: userId || '',
+  };
+  await sendNotification('payment.success', payPayload, email);
+  const kafkaOk = await publishPaymentCompleted(payPayload);
   if (!kafkaOk) {
-    await notifyDirect(
-      'payment.success',
-      { paymentId: row.id, orderId, amount, status, paymentMethod },
-      userEmail
-    );
     markOrderPaidRest(orderId).catch(() => {});
   }
   return row;
@@ -171,9 +152,15 @@ app.use(express.json());
 
 app.post('/payments', async (req, res) => {
   try {
-    const { orderId, amount, paymentMethod = 'card', userEmail } = req.body || {};
+    const { orderId, amount, paymentMethod = 'card', userEmail, userId } = req.body || {};
     if (!orderId || amount == null) return res.status(400).json({ error: 'orderId et amount requis' });
-    const row = await processPaymentCore({ orderId, amount: Number(amount), paymentMethod, userEmail });
+    const row = await processPaymentCore({
+      orderId,
+      amount: Number(amount),
+      paymentMethod,
+      userEmail,
+      userId,
+    });
     res.status(201).json({
       id: row.id,
       orderId: row.order_id,
@@ -233,7 +220,7 @@ app.get('/payments/:id/invoice', async (req, res) => {
   }
   const lines = [];
   lines.push('=========================================');
-  lines.push('   MARKETPLACE MICROSERVICES — FACTURE   ');
+  lines.push('        MARKETPLACE — FACTURE        ');
   lines.push('=========================================');
   lines.push(`Facture       : ${j.id}`);
   lines.push(`Commande      : ${j.order_id}`);
@@ -279,6 +266,7 @@ grpcServer.addService(paymentProto.PaymentService.service, {
         orderId: call.request.order_id,
         amount: call.request.amount,
         paymentMethod: call.request.payment_method || 'card',
+        userEmail: call.request.user_email || call.request.userEmail || '',
       });
       cb(null, toPaymentDoc(row));
     } catch (e) {
@@ -307,7 +295,12 @@ grpcServer.addService(paymentProto.PaymentService.service, {
 });
 
 async function startKafkaConsumer() {
+  if (!consumer) {
+    logKafkaMode('payment-service');
+    return;
+  }
   try {
+    await ensureKafkaTopics(kafka);
     await consumer.connect();
     await consumer.subscribe({ topic: 'order.created', fromBeginning: false });
     await consumer.run({
@@ -322,7 +315,8 @@ async function startKafkaConsumer() {
             orderId,
             amount: Number(total),
             paymentMethod: 'kafka-auto',
-            userEmail: data.userEmail,
+            userEmail: data.userEmail || data.user_email,
+            userId: data.userId || data.user_id,
           });
         } catch (e) {
           console.error('[payment] consumer error', e);

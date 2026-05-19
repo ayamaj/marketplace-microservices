@@ -3,24 +3,24 @@ import { useAuth } from '../AuthContext.jsx';
 
 const features = [
   {
-    icon: '⚡',
-    title: 'Architecture micro-services',
-    text: 'Auth, Produits, Commandes, Paiement et Notifications, chacun avec sa base et son port dédié.',
+    icon: '🛍️',
+    title: 'Catalogue varié',
+    text: 'Parcourez des milliers d’articles par catégorie, recherchez et comparez les offres en un clic.',
   },
   {
-    icon: '🔌',
-    title: 'REST · GraphQL · gRPC',
-    text: 'Une passerelle unique expose REST + GraphQL et orchestre les services via gRPC.',
+    icon: '🛒',
+    title: 'Panier & commandes',
+    text: 'Ajoutez vos produits favoris, validez en toute simplicité et suivez l’état de vos commandes.',
   },
   {
-    icon: '📡',
-    title: 'Événementiel Kafka',
-    text: 'Producteurs/consommateurs Kafka livrés pour le flux commande → paiement → notification.',
+    icon: '💳',
+    title: 'Paiement sécurisé',
+    text: 'Réglez vos achats en ligne et téléchargez votre facture depuis votre espace client.',
   },
   {
-    icon: '🛡️',
-    title: 'Sécurité JWT',
-    text: 'Authentification stateless, rôles client / vendeur / admin et routes protégées.',
+    icon: '🔔',
+    title: 'Notifications en direct',
+    text: 'Soyez informé à chaque étape : commande confirmée, paiement reçu, alertes stock pour les vendeurs.',
   },
 ];
 
@@ -30,47 +30,47 @@ export default function Home() {
   return (
     <>
       <section className="hero">
-        <span className="hero-tag">Marketplace · Microservices</span>
+        <span className="hero-tag">Boutique en ligne</span>
         <h1>
-          Une marketplace moderne, <br />
-          <span className="gradient-text">propulsée par des microservices</span>.
+          Votre marketplace, <br />
+          <span className="gradient-text">simple et moderne</span>.
         </h1>
         <p className="hero-lead">
-          Découvrez un catalogue interactif, gérez vos commandes en temps réel et profitez
-          d'une architecture pédagogique combinant REST, GraphQL, gRPC et Kafka — le tout
-          dans une interface fluide et professionnelle.
+          Achetez, vendez et gérez vos produits sur une plateforme fluide : catalogue interactif,
+          panier intelligent, paiements et suivi des commandes — le tout dans une expérience
+          pensée pour le client comme pour le vendeur.
         </p>
 
         <div className="hero-actions">
           <Link to="/catalog" className="btn btn-primary">
-            Explorer le catalogue →
+            Découvrir le catalogue →
           </Link>
           {!profile ? (
             <Link to="/register" className="btn">
-              Créer un compte
+              Créer un compte gratuit
             </Link>
           ) : (
             <Link to="/cart" className="btn">
-              Mon panier
+              Voir mon panier
             </Link>
           )}
         </div>
 
         <div className="hero-stats">
           <div className="hero-stat">
-            <div className="label">Microservices</div>
-            <div className="value">6</div>
+            <div className="label">Catégories</div>
+            <div className="value">5+</div>
           </div>
           <div className="hero-stat">
-            <div className="label">Protocoles</div>
-            <div className="value">4</div>
+            <div className="label">Produits</div>
+            <div className="value">100+</div>
           </div>
           <div className="hero-stat">
-            <div className="label">Bases dédiées</div>
-            <div className="value">5</div>
+            <div className="label">Paiement</div>
+            <div className="value">Sécurisé</div>
           </div>
           <div className="hero-stat">
-            <div className="label">Rôles utilisateurs</div>
+            <div className="label">Profils</div>
             <div className="value">3</div>
           </div>
         </div>
@@ -79,9 +79,9 @@ export default function Home() {
       <section className="section" style={{ marginTop: '2rem' }}>
         <div className="section-header">
           <div>
-            <h2 className="section-title">Au cœur de la plateforme</h2>
+            <h2 className="section-title">Pourquoi nous choisir ?</h2>
             <p className="section-sub">
-              Chaque pièce de l'architecture est isolée, observable et remplaçable.
+              Une expérience d’achat complète, du catalogue à la facture.
             </p>
           </div>
         </div>

@@ -7,6 +7,7 @@ function describe(n) {
     case 'order.created':
       return `Nouvelle commande ${n.payload?.orderId?.slice(0, 8) ?? ''} — ${n.payload?.total ?? ''} TND`;
     case 'payment.success':
+    case 'payment.completed':
       return `Paiement confirmé pour la commande ${n.payload?.orderId?.slice(0, 8) ?? ''}`;
     case 'stock.low':
       return `Stock faible — ${n.payload?.title || n.payload?.productId} (${n.payload?.stock} restant)`;
@@ -35,11 +36,23 @@ export default function Notifications() {
     setErr('');
     try {
       const path =
-        filter === 'mine'
-          ? `/notifications?recipient=${encodeURIComponent(profile.email)}`
+        filter === 'all' && profile.role === 'admin'
+          ? '/notifications?all=true'
           : '/notifications';
       const data = await api(path);
-      setItems(data);
+      const list = Array.isArray(data) ? data : [];
+      const email = String(profile.email || '').trim().toLowerCase();
+      const uid = profile.id;
+      setItems(
+        filter === 'mine'
+          ? list.filter((n) => {
+              const r = String(n.recipient || '').toLowerCase();
+              if (email && r === email) return true;
+              const pUid = n.payload?.userId || n.payload?.user_id;
+              return uid && pUid && pUid === uid;
+            })
+          : list
+      );
     } catch (e) {
       setErr(e.message);
     }

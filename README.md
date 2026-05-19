@@ -1,6 +1,8 @@
-# Marketplace E-commerce — Architecture microservices
+# Marketplace E-commerce
 
-Projet pédagogique aligné sur un cahier des charges SoA & microservices : **REST**, **GraphQL** (via la passerelle), **gRPC** (Protobuf), **Kafka** (code fourni, broker optionnel), **SQLite3** par service, **RxDB** pour Paiement et Notifications, **JWT**, frontend **React**.
+Plateforme de **boutique en ligne** : catalogue, panier, commandes, paiements et notifications — avec interface **React** pour clients, vendeurs et administrateurs.
+
+> Projet technique (SoA & microservices, Dr. Salah Gontara) : **REST**, **GraphQL**, **gRPC**, **Kafka**, bases **SQLite3** / **RxDB**, **JWT**. L’API Gateway orchestre Auth, Product, Order, Cart, Payment et Notification.
 
 ## Architecture
 
@@ -9,31 +11,31 @@ flowchart TB
   subgraph client
     FE[Frontend React]
   end
-  FE --> GW[API Gateway Express + Apollo]
-  GW -->|REST proxy| A[Auth :3001]
-  GW -->|REST proxy| P[Product :3002]
-  GW -->|REST proxy| O[Order :3003]
-  GW -->|REST proxy| Pay[Payment :3004]
-  GW -->|REST proxy| N[Notification :3005]
-  GW -->|gRPC| Ag[Auth gRPC :50051]
-  GW -->|gRPC| Pg[Product gRPC :50052]
-  O -.->|Kafka order.created| K[(Kafka *)]
-  Pay -.->|consume| K
-  Pay -.->|Kafka payment.completed| K
-  N -.->|consume| K
-  Pr[Product] -.->|stock.updated product.updated| K
-  A -.->|account.created| K
+  FE --> GW[API Gateway :8080<br/>REST + GraphQL]
+  GW -->|gRPC| Ag[Auth :50051]
+  GW -->|gRPC| Pg[Product :50052]
+  GW -->|gRPC| Og[Order + Cart :50053]
+  GW -->|gRPC| Payg[Payment :50054]
+  GW -->|gRPC| Ng[Notification :50055]
+  GW -.->|HTTP legacy| A[Auth profil]
+  GW -.->|HTTP legacy| Pr[Catégories / uploads]
+  O[Order MS] -.->|gRPC stock| Pg
+  O -->|order.created| K[(Kafka :9092)]
+  Payg -->|payment.completed| K
+  K --> Payg
+  K --> Ng[Notification]
+  Pg -->|stock.low| K
+  Ag -->|account.created| K
 ```
 
-\* Kafka est **optionnel** : le code des producteurs/consommateurs est livré et tolère l'absence du broker. Sans Kafka, le flux REST/gRPC fonctionne entièrement (paiement REST direct, statut commande manuel via API).
+Sans Docker : `npm run dev`. Avec Docker : `npm run dev:full` ou `npm run dev:kafka`.
 
 Chaque microservice possède sa propre base (SQLite pour Auth / Product / Order ; RxDB en mémoire pour Payment et Notification, conformément au sujet).
 
 ## Prérequis
 
 - **Node.js 18+** (recommandé 20+)
-
-Aucune autre dépendance système n'est nécessaire.
+- **Docker Desktop** (optionnel — uniquement pour Kafka avec `npm run dev:full` ou `npm run dev:kafka`)
 
 ## Installation
 
@@ -44,15 +46,30 @@ npm run install:all  # installe les 7 sous-projets
 
 ## Lancer tout d'un coup (recommandé)
 
-À la racine, **une seule commande** :
+**Sans Docker (recommandé sur votre machine)** :
 
 ```bash
 npm run dev
 ```
 
-Cela lance auth, product, order, payment, notification, gateway et frontend en parallèle via `concurrently`.
+Kafka est **désactivé** : aucune erreur `ECONNREFUSED`. Le flux métier reste complet via **REST** (paiement automatique après commande, notifications).
 
-Variante backend seulement (sans Vite) : `npm run dev:backend`.
+**Avec Kafka via Docker** (si Docker Desktop est démarré) :
+
+```bash
+npm run dev:full
+```
+
+Tente Docker + Kafka ; en cas d’échec, bascule automatiquement sur `npm run dev` (sans broker).
+
+Ou manuellement :
+
+```bash
+npm run kafka:up
+npm run dev:kafka
+```
+
+Variante backend seulement : `npm run dev:backend`.
 
 ## Lancer les services séparément (alternative)
 
@@ -63,7 +80,7 @@ Dans des terminaux séparés, avec le même `JWT_SECRET` pour Auth et Gateway si
 3. `cd order-service && npm start` — REST 3003, gRPC 50053  
 4. `cd payment-service && npm start` — REST 3004, gRPC 50054  
 5. `cd notification-service && npm start` — REST 3005, gRPC 50055  
-6. `cd api-gateway && npm start` — REST + proxy + GraphQL **8080**  
+6. `cd api-gateway && npm start` — REST (gRPC) + GraphQL **8080**  
 7. `cd frontend && npm run dev` — UI **5173** (proxy `/api` → gateway)
 
 Ouvrir ensuite **http://localhost:5173**.
@@ -73,15 +90,39 @@ Variables utiles :
 | Variable | Défaut | Rôle |
 |----------|--------|------|
 | `JWT_SECRET` | `dev-secret-change-in-production` | Auth + passerelle |
-| `KAFKA_BROKERS` | `localhost:9092` | Producteurs / consommateurs (optionnel) |
+| `KAFKA_ENABLED` | `false` (dans `npm run dev`) | Activer : `true` (`npm run dev:kafka`) |
+| `KAFKA_BROKERS` | `localhost:9092` | Broker Kafka |
 | `PORT` | par service | Port REST de chaque MS |
 | `GRPC_PORT` | par service | Port gRPC |
 
-## Kafka (optionnel)
+## Kafka
 
-Le code Kafka est inclus dans tous les services concernés. Pour activer le flux événementiel
-complet (paiement automatique sur `order.created`, statut `paid` sur `payment.completed`,
-notifications), démarrez n'importe quel broker Kafka sur `localhost:9092` (Kafka natif, broker cloud, etc.) avec **auto-création des topics activée**. Les services se connecteront automatiquement.
+**Sans Docker** : rien à faire. `npm run dev` désactive Kafka ; le paiement et les notifications passent par **REST** (déjà implémenté dans les microservices).
+
+**Sans Docker (Kafka natif Windows)** — prérequis : **Java 17+** (`java -version`) :
+
+```bash
+npm run kafka:up      # télécharge Kafka 4.0.2 dans tools/kafka/ + démarre localhost:9092
+npm run kafka:wait    # attend que le broker réponde (optionnel)
+npm run dev:kafka     # microservices avec KAFKA_ENABLED=true
+```
+
+Tout-en-un :
+
+```bash
+npm run dev:full      # kafka:up natif → puis dev:kafka (fallback REST si échec)
+```
+
+Arrêter Kafka natif : `npm run kafka:down`
+
+Logs : `tools/kafka/kafka.log`
+
+**Avec Docker** (alternative) :
+
+```bash
+npm run kafka:docker:up
+npm run dev:kafka
+```
 
 ## Flux métier Kafka (résumé, quand le broker est présent)
 
@@ -99,6 +140,8 @@ Sans Kafka, le décrément de stock fonctionne toujours (gRPC), seul l'enchaîne
 - [Endpoints REST](docs/REST.md)  
 - [GraphQL](docs/GRAPHQL.md)  
 - [Topics Kafka](docs/KAFKA.md)  
+- [Bases de données](docs/DATABASES.md)  
+- [Collaboration GitHub](CONTRIBUTING.md)  
 - Tests REST manuels : [`tests/marketplace.http`](tests/marketplace.http) (REST Client / Thunder Client)  
 - Collection Postman : [`tests/marketplace.postman_collection.json`](tests/marketplace.postman_collection.json)  
 - Fichiers Protobuf : dossier [`proto/`](proto/)
@@ -145,4 +188,5 @@ notifications REST.
 - Emails de notification simulés (journalisation + stockage RxDB).  
 - RxDB en mémoire : les paiements et notifications sont perdus au redémarrage.  
 - Les rôles d'inscription « admin » sont acceptés à des fins de démo uniquement.  
-- Kafka non démarré localement ; code Kafka livré et activable dès qu'un broker est joignable.
+- Catégories produits et upload d’images : proxy HTTP legacy (pas de RPC dédié dans `.proto`).
+- Profil utilisateur détaillé : proxy HTTP vers `auth-service` pour `/auth/profile`.

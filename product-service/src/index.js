@@ -8,7 +8,8 @@ import multer from 'multer';
 import { v4 as uuidv4 } from 'uuid';
 import * as grpc from '@grpc/grpc-js';
 import * as protoLoader from '@grpc/proto-loader';
-import { Kafka } from 'kafkajs';
+import { createKafka, logKafkaMode } from '../../shared/kafka.mjs';
+import { sendNotification, normalizeEmail } from '../../shared/notify.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PROTO_PATH = path.join(__dirname, '../../proto/product.proto');
@@ -16,7 +17,18 @@ const DB_PATH = process.env.PRODUCT_DB_PATH || path.join(__dirname, '../data/pro
 const UPLOAD_DIR = process.env.UPLOAD_DIR || path.join(__dirname, '../uploads');
 const REST_PORT = Number(process.env.PORT || 3002);
 const GRPC_PORT = process.env.GRPC_PORT || '50052';
-const KAFKA_BROKERS = (process.env.KAFKA_BROKERS || 'localhost:9092').split(',');
+const AUTH_URL = process.env.AUTH_URL || 'http://localhost:3001';
+async function sellerEmailFor(sellerId) {
+  if (!sellerId) return '';
+  try {
+    const r = await fetch(`${AUTH_URL}/internal/users/${sellerId}/email`);
+    if (!r.ok) return '';
+    const j = await r.json();
+    return j.email || '';
+  } catch {
+    return '';
+  }
+}
 
 fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
 fs.mkdirSync(UPLOAD_DIR, { recursive: true });
@@ -47,17 +59,11 @@ if (!catCount) {
   }
 }
 
-const kafka = new Kafka({
-  clientId: 'product-service',
-  brokers: KAFKA_BROKERS,
-  connectionTimeout: 4000,
-  requestTimeout: 15000,
-  retry: { initialRetryTime: 200, retries: 3 },
-});
-const producer = kafka.producer();
+const kafka = createKafka('product-service');
+const producer = kafka?.producer();
 let producerReady = false;
 async function ensureProducer() {
-  if (producerReady) return;
+  if (!producer || producerReady) return;
   try {
     await producer.connect();
     producerReady = true;
@@ -68,11 +74,12 @@ async function ensureProducer() {
 
 async function publish(topic, payload) {
   await ensureProducer();
-  if (!producerReady) return;
+  if (!producerReady) return false;
   try {
     await producer.send({ topic, messages: [{ value: JSON.stringify(payload) }] });
+    return true;
   } catch {
-    /* ignore */
+    return false;
   }
 }
 
@@ -244,13 +251,18 @@ app.patch('/products/:id/stock', (req, res) => {
     sellerId: row.seller_id,
   }).catch(() => {});
   if (next > 0 && next <= 5) {
-    publish('stock.low', {
-      event: 'stock.low',
-      productId: req.params.id,
-      stock: next,
-      title: row.title,
-      sellerId: row.seller_id,
-    }).catch(() => {});
+    sellerEmailFor(row.seller_id).then(async (sellerEmail) => {
+      const lowPayload = {
+        event: 'stock.low',
+        productId: req.params.id,
+        stock: next,
+        title: row.title,
+        sellerId: row.seller_id,
+        sellerEmail,
+      };
+      await sendNotification('stock.low', lowPayload, normalizeEmail(sellerEmail));
+      await publish('stock.low', lowPayload);
+    });
   }
   res.json({ id: req.params.id, stock: next });
 });
@@ -285,7 +297,30 @@ const productProto = grpc.loadPackageDefinition(packageDefinition).product;
 const grpcServer = new grpc.Server();
 grpcServer.addService(productProto.ProductService.service, {
   CreateProduct: (call, cb) => {
-    const p = call.request;
+    const raw = call.request || {};
+    const p = {
+      title: String(raw.title ?? '').trim(),
+      description: String(raw.description ?? ''),
+      price: Number(raw.price ?? 0),
+      stock: Number(raw.stock ?? 0),
+      category: String(raw.category ?? '').trim(),
+      seller_id: String(raw.seller_id ?? raw.sellerId ?? '').trim(),
+      image: String(raw.image ?? ''),
+    };
+    if (!p.title || !Number.isFinite(p.price) || !p.category || !p.seller_id) {
+      return cb(null, {
+        success: false,
+        message: 'title, price, category et seller_id requis',
+        id: '',
+        title: '',
+        description: '',
+        price: 0,
+        stock: 0,
+        category: '',
+        seller_id: '',
+        image: '',
+      });
+    }
     const id = uuidv4();
     try {
       db.prepare(
@@ -294,12 +329,12 @@ grpcServer.addService(productProto.ProductService.service, {
       ).run(
         id,
         p.title,
-        p.description || '',
+        p.description,
         p.price,
-        p.stock ?? 0,
+        p.stock,
         p.category,
         p.seller_id,
-        p.image || ''
+        p.image
       );
       const row = db.prepare('SELECT * FROM products WHERE id = ?').get(id);
       publish('product.updated', { event: 'product.updated', productId: id }).catch(() => {});
@@ -336,7 +371,7 @@ grpcServer.addService(productProto.ProductService.service, {
     if (r.changes) publish('product.updated', { event: 'product.updated', productId: call.request.id, action: 'deleted' }).catch(() => {});
     cb(null, { success: !!r.changes, message: r.changes ? 'ok' : 'not found' });
   },
-  UpdateStock: (call, cb) => {
+  UpdateStock: async (call, cb) => {
     const row = db.prepare('SELECT * FROM products WHERE id = ?').get(call.request.id);
     if (!row) return cb(null, { success: false, message: 'not found', stock: 0 });
     const next = row.stock + (call.request.quantity_delta || 0);
@@ -349,20 +384,32 @@ grpcServer.addService(productProto.ProductService.service, {
       sellerId: row.seller_id,
     }).catch(() => {});
     if (next > 0 && next <= 5) {
-      publish('stock.low', {
-        event: 'stock.low',
-        productId: call.request.id,
-        stock: next,
-        title: row.title,
-        sellerId: row.seller_id,
-      }).catch(() => {});
+      try {
+        const sellerEmail = await sellerEmailFor(row.seller_id);
+        const lowPayload = {
+          event: 'stock.low',
+          productId: call.request.id,
+          stock: next,
+          title: row.title,
+          sellerId: row.seller_id,
+          sellerEmail,
+        };
+        await sendNotification('stock.low', lowPayload, normalizeEmail(sellerEmail));
+        await publish('stock.low', lowPayload).catch(() => {});
+      } catch (e) {
+        console.warn('[product] stock.low notify', e.message);
+      }
     }
     cb(null, { success: true, message: 'ok', stock: next });
   },
   ListProducts: (call, cb) => {
-    const { search = '', category = '' } = call.request;
+    const { search = '', category = '', seller_id: sellerId = '' } = call.request;
     let rows;
-    if (search) {
+    if (sellerId) {
+      rows = db
+        .prepare('SELECT * FROM products WHERE seller_id = ? ORDER BY created_at DESC LIMIT 100')
+        .all(sellerId);
+    } else if (search) {
       rows = db
         .prepare(`SELECT * FROM products WHERE title LIKE ? OR description LIKE ? ORDER BY created_at DESC LIMIT 100`)
         .all(`%${search}%`, `%${search}%`);
@@ -384,4 +431,7 @@ grpcServer.bindAsync(
   }
 );
 
-app.listen(REST_PORT, () => console.log(`Product REST http://localhost:${REST_PORT}`));
+app.listen(REST_PORT, () => {
+  console.log(`Product REST http://localhost:${REST_PORT}`);
+  logKafkaMode('product-service');
+});

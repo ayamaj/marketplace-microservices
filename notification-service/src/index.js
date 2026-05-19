@@ -7,27 +7,20 @@ import * as grpc from '@grpc/grpc-js';
 import * as protoLoader from '@grpc/proto-loader';
 import { createRxDatabase } from 'rxdb';
 import { getRxStorageMemory } from 'rxdb/plugins/storage-memory';
-import { Kafka } from 'kafkajs';
+import { createKafka, logKafkaMode, ensureKafkaTopics } from '../../shared/kafka.mjs';
+import { resolveUserEmail } from '../../shared/user-email.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PROTO_PATH = path.join(__dirname, '../../proto/notification.proto');
 const REST_PORT = Number(process.env.PORT || 3005);
 const GRPC_PORT = process.env.GRPC_PORT || '50055';
-const KAFKA_BROKERS = (process.env.KAFKA_BROKERS || 'localhost:9092').split(',');
-
-const kafka = new Kafka({
-  clientId: 'notification-service',
-  brokers: KAFKA_BROKERS,
-  connectionTimeout: 4000,
-  requestTimeout: 15000,
-  retry: { initialRetryTime: 200, retries: 3 },
-});
-const producer = kafka.producer();
-const consumer = kafka.consumer({ groupId: 'notification-service-main' });
+const kafka = createKafka('notification-service');
+const producer = kafka?.producer();
+const consumer = kafka?.consumer({ groupId: 'notification-service-main' });
 let producerReady = false;
 
 async function ensureProducer() {
-  if (producerReady) return;
+  if (!producer || producerReady) return;
   try {
     await producer.connect();
     producerReady = true;
@@ -75,17 +68,48 @@ async function initRx() {
   });
 }
 
+function normalizeEmail(email) {
+  return String(email || 'system@localhost').trim().toLowerCase();
+}
+
+async function listNotificationEntries(recipientEmail, limit = 50) {
+  const recipient = normalizeEmail(recipientEmail);
+  let docs;
+  if (recipient && recipient !== 'system@localhost') {
+    docs = await rxdb.notifications
+      .find({
+        selector: { recipient_email: { $eq: recipient } },
+        sort: [{ created_at: 'desc' }],
+        limit,
+      })
+      .exec();
+  } else {
+    docs = await rxdb.notifications.find({ sort: [{ created_at: 'desc' }], limit }).exec();
+  }
+  return docs.map((d) => {
+    const j = d.toJSON();
+    return {
+      id: j.id,
+      type: j.type,
+      payload_json: j.payload_json,
+      recipient_email: j.recipient_email,
+      created_at: j.created_at,
+    };
+  });
+}
+
 async function logNotification({ type, payloadJson, recipientEmail }) {
+  const email = normalizeEmail(recipientEmail);
   const id = randomUUID();
   const created_at = new Date().toISOString();
   await rxdb.notifications.insert({
     id,
     type,
     payload_json: payloadJson,
-    recipient_email: recipientEmail,
+    recipient_email: email,
     created_at,
   });
-  console.log(`[NOTIF:${type}] -> ${recipientEmail}`, payloadJson);
+  console.log(`[NOTIF:${type}] -> ${email}`, payloadJson);
   await publishNotificationSent({ notificationId: id, type, recipientEmail });
   return { id, type, payloadJson, recipientEmail, created_at };
 }
@@ -114,68 +138,94 @@ grpcServer.addService(notificationProto.NotificationService.service, {
     }
   },
   ListNotifications: async (call, cb) => {
-    const limit = call.request.limit || 50;
-    const docs = await rxdb.notifications
-      .find({ sort: [{ created_at: 'desc' }], limit })
-      .exec();
-    cb(null, {
-      entries: docs.map((d) => {
-        const j = d.toJSON();
-        return { id: j.id, type: j.type, payload_json: j.payload_json, recipient_email: j.recipient_email, created_at: j.created_at };
-      }),
-    });
+    try {
+      const entries = await listNotificationEntries(
+        call.request.recipient_email || '',
+        call.request.limit || 50
+      );
+      cb(null, { entries });
+    } catch (e) {
+      cb(null, { entries: [] });
+      console.error('[notification] ListNotifications', e);
+    }
   },
 });
 
+async function recipientFromEvent(data) {
+  const userId = data.userId || data.user_id || '';
+  const hint =
+    data.userEmail || data.user_email || data.email || data.sellerEmail || data.seller_email || '';
+  const resolved = await resolveUserEmail(userId, hint);
+  return resolved || normalizeEmail(hint) || 'system@localhost';
+}
+
 async function handleKafkaPayload(topic, raw) {
   const data = JSON.parse(raw);
-  const email = data.email || data.userEmail || 'client@localhost';
   if (topic === 'order.created') {
     await logNotification({
       type: 'order.created',
       payloadJson: JSON.stringify(data),
-      recipientEmail: email,
+      recipientEmail: await recipientFromEvent(data),
     });
   } else if (topic === 'payment.completed') {
     await logNotification({
       type: 'payment.success',
       payloadJson: JSON.stringify(data),
-      recipientEmail: email,
+      recipientEmail: await recipientFromEvent(data),
     });
   } else if (topic === 'stock.low') {
+    const sellerId = data.sellerId || data.seller_id || '';
     await logNotification({
       type: 'stock.low',
       payloadJson: JSON.stringify(data),
-      recipientEmail: data.sellerEmail || 'seller@localhost',
+      recipientEmail: await resolveUserEmail(
+        sellerId,
+        data.sellerEmail || data.seller_email || ''
+      ),
     });
   } else if (topic === 'account.created') {
     await logNotification({
       type: 'account.created',
       payloadJson: JSON.stringify(data),
-      recipientEmail: data.email || email,
+      recipientEmail: await recipientFromEvent(data),
     });
   }
 }
 
+function sleep(ms) {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
 async function startKafka() {
-  try {
-    await consumer.connect();
-    await consumer.subscribe({
-      topics: ['order.created', 'payment.completed', 'stock.low', 'account.created'],
-      fromBeginning: false,
-    });
-    await consumer.run({
-      eachMessage: async ({ topic, message }) => {
-        try {
-          await handleKafkaPayload(topic, message.value?.toString() || '{}');
-        } catch (e) {
-          console.error('[notification] kafka handler', e);
-        }
-      },
-    });
-  } catch (e) {
-    console.warn('[notification] Kafka indisponible:', e.message);
+  if (!consumer) {
+    logKafkaMode('notification-service');
+    return;
   }
+  for (let attempt = 1; attempt <= 15; attempt++) {
+    try {
+      await ensureKafkaTopics(kafka);
+      await consumer.connect();
+      await consumer.subscribe({
+        topics: ['order.created', 'payment.completed', 'stock.low', 'account.created'],
+        fromBeginning: false,
+      });
+      await consumer.run({
+        eachMessage: async ({ topic, message }) => {
+          try {
+            await handleKafkaPayload(topic, message.value?.toString() || '{}');
+          } catch (e) {
+            console.error('[notification] kafka handler', e);
+          }
+        },
+      });
+      console.log('[notification-service] Consommateur Kafka actif');
+      return;
+    } catch (e) {
+      console.warn(`[notification] Kafka tentative ${attempt}/15: ${e.message}`);
+      await sleep(2000);
+    }
+  }
+  console.warn('[notification] Kafka indisponible — notifications via POST /notifications uniquement');
 }
 
 const app = express();
@@ -185,36 +235,29 @@ app.use(express.json());
 app.get('/health', (_req, res) => res.json({ service: 'notification-service', ok: true }));
 
 app.get('/notifications', async (req, res) => {
-  const limit = Number(req.query.limit) || 50;
-  const recipient = req.query.recipient;
-  let docs;
-  if (recipient) {
-    docs = await rxdb.notifications
-      .find({ selector: { recipient_email: recipient }, sort: [{ created_at: 'desc' }], limit })
-      .exec();
-  } else {
-    docs = await rxdb.notifications
-      .find({ sort: [{ created_at: 'desc' }], limit })
-      .exec();
+  try {
+    const limit = Number(req.query.limit) || 50;
+    const entries = await listNotificationEntries(req.query.recipient || '', limit);
+    res.json(
+      entries.map((j) => {
+        let payload = null;
+        try {
+          payload = JSON.parse(j.payload_json);
+        } catch {
+          /* */
+        }
+        return {
+          id: j.id,
+          type: j.type,
+          recipient: j.recipient_email,
+          payload,
+          createdAt: j.created_at,
+        };
+      })
+    );
+  } catch (e) {
+    res.status(500).json({ error: e.message });
   }
-  res.json(
-    docs.map((d) => {
-      const j = d.toJSON();
-      let payload = null;
-      try {
-        payload = JSON.parse(j.payload_json);
-      } catch {
-        /* */
-      }
-      return {
-        id: j.id,
-        type: j.type,
-        recipient: j.recipient_email,
-        payload,
-        createdAt: j.created_at,
-      };
-    })
-  );
 });
 
 app.post('/notifications', async (req, res) => {

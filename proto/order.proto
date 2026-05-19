@@ -2,48 +2,109 @@ syntax = "proto3";
 
 package order;
 
+// OrderService gère la création et la consultation des commandes.
 service OrderService {
+  // Créer une nouvelle commande pour un utilisateur.
   rpc CreateOrder(OrderRequest) returns (OrderResponse);
+  // Récupérer une commande existante par son identifiant.
   rpc GetOrder(OrderId) returns (OrderResponse);
+  // Mettre à jour le statut d'une commande.
   rpc UpdateOrder(OrderUpdateRequest) returns (OrderResponse);
+  // Lister les commandes d'un utilisateur.
   rpc ListOrders(ListOrdersRequest) returns (ListOrdersResponse);
 }
 
+// Un article de commande avec produit et quantité.
 message OrderItem {
-  string product_id = 1;
-  int32 quantity = 2;
-  double unit_price = 3;
+  string product_id = 1; // Identifiant du produit
+  int32 quantity = 2; // Quantité commandée
+  double unit_price = 3; // Prix unitaire au moment de la commande
 }
 
+// Requête pour créer une commande.
 message OrderRequest {
-  string user_id = 1;
-  repeated OrderItem items = 2;
+  string user_id = 1; // Identifiant de l'utilisateur qui passe la commande
+  repeated OrderItem items = 2; // Liste des articles commandés
+  string user_email = 3; // Email du client (pour notification ou suivi)
 }
 
+// Identifiant de commande simple.
 message OrderId {
-  string id = 1;
+  string id = 1; // Identifiant de la commande
 }
 
+// Requête de mise à jour de commande.
 message OrderUpdateRequest {
-  string id = 1;
-  string status = 2;
+  string id = 1; // Identifiant de la commande à mettre à jour
+  string status = 2; // Nouveau statut de la commande (ex : pending, shipped)
 }
 
+// Réponse commune pour les opérations sur commande.
 message OrderResponse {
-  bool success = 1;
-  string message = 2;
-  string id = 3;
-  string user_id = 4;
-  string items_json = 5;
-  double total = 6;
-  string status = 7;
-  string created_at = 8;
+  bool success = 1; // Indique si l'opération a réussi
+  string message = 2; // Message d'état ou d'erreur
+  string id = 3; // Identifiant de la commande
+  string user_id = 4; // Identifiant de l'utilisateur propriétaire
+  string items_json = 5; // Liste des articles encodée en JSON pour simplifier le transport
+  double total = 6; // Montant total de la commande
+  string status = 7; // Statut courant de la commande
+  string created_at = 8; // Date/heure de création
 }
 
+// Requête pour lister les commandes d'un utilisateur.
 message ListOrdersRequest {
-  string user_id = 1;
+  string user_id = 1; // Identifiant de l'utilisateur dont on récupère les commandes
 }
 
+// Réponse avec plusieurs commandes.
 message ListOrdersResponse {
-  repeated OrderResponse orders = 1;
+  repeated OrderResponse orders = 1; // Liste des commandes retournées
+}
+
+// CartService gère le panier côté commande.
+service CartService {
+  // Récupérer le panier d'un utilisateur.
+  rpc GetCart(CartUserRequest) returns (CartResponse);
+  // Ajouter un article au panier.
+  rpc AddItem(CartAddRequest) returns (CartResponse);
+  // Mettre à jour la quantité d'un article dans le panier.
+  rpc UpdateItem(CartUpdateRequest) returns (CartResponse);
+  // Retirer un article du panier.
+  rpc RemoveItem(CartRemoveRequest) returns (CartResponse);
+  // Vider le panier d'un utilisateur.
+  rpc ClearCart(CartUserRequest) returns (CartResponse);
+}
+
+// Requête de base pour identifier l'utilisateur du panier.
+message CartUserRequest {
+  string user_id = 1; // Identifiant de l'utilisateur
+}
+
+// Requête pour ajouter un article au panier.
+message CartAddRequest {
+  string user_id = 1; // Utilisateur propriétaire du panier
+  string product_id = 2; // Produit à ajouter
+  int32 quantity = 3; // Quantité à ajouter
+  double unit_price = 4; // Prix unitaire du produit
+}
+
+// Requête pour modifier la quantité d'un article du panier.
+message CartUpdateRequest {
+  string user_id = 1; // Utilisateur propriétaire du panier
+  string product_id = 2; // Produit dont la quantité change
+  int32 quantity = 3; // Nouvelle quantité souhaitée
+}
+
+// Requête pour supprimer un article du panier.
+message CartRemoveRequest {
+  string user_id = 1; // Utilisateur propriétaire du panier
+  string product_id = 2; // Produit à retirer
+}
+
+// Réponse du service panier.
+message CartResponse {
+  bool success = 1; // Indique si l'opération a réussi
+  string message = 2; // Message d'état ou d'erreur
+  string user_id = 3; // Identifiant de l'utilisateur concerné
+  string items_json = 4; // Contenu du panier encodé en JSON
 }

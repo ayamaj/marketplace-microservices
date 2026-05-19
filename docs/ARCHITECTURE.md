@@ -9,96 +9,89 @@ flowchart TB
   end
 
   subgraph GW[API Gateway :8080]
-    REST[Proxy REST]
+    REST[REST handlers]
     GQL[Apollo GraphQL]
-    JWT[JWT / gRPC ValidateToken]
+    GRPC[gRPC clients]
   end
 
   subgraph SRV[Microservices Node.js]
-    A[Auth Service<br/>REST :3001 · gRPC :50051<br/>SQLite]
-    P[Product Service<br/>REST :3002 · gRPC :50052<br/>SQLite + uploads]
-    O[Order Service<br/>REST :3003 · gRPC :50053<br/>SQLite]
-    Pay[Payment Service<br/>REST :3004 · gRPC :50054<br/>RxDB]
-    N[Notification Service<br/>gRPC :50055<br/>RxDB]
+    A[Auth<br/>REST :3001 · gRPC :50051 · SQLite]
+    P[Product<br/>REST :3002 · gRPC :50052 · SQLite]
+    O[Order + Cart<br/>REST :3003 · gRPC :50053 · SQLite]
+    Pay[Payment<br/>REST :3004 · gRPC :50054 · RxDB]
+    N[Notification<br/>REST :3005 · gRPC :50055 · RxDB]
   end
 
-  subgraph MQ[Bus événementiel optionnel]
-    K[(Kafka :9092 *)]
+  subgraph MQ[Kafka Docker]
+    K[(Broker :9092)]
   end
 
-  UI -->|REST /api/* + /graphql| GW
-  GW -->|HTTP proxy| A
-  GW -->|HTTP proxy| P
-  GW -->|HTTP proxy| O
-  GW -->|HTTP proxy| Pay
-  GW -.->|gRPC| A
-  GW -.->|gRPC| P
+  UI -->|/api + /graphql| GW
+  GRPC --> A
+  GRPC --> P
+  GRPC --> O
+  GRPC --> Pay
+  GRPC --> N
+  REST -.->|profil / catégories / facture| A
+  REST -.->|catégories / uploads| P
+  REST -.->|facture PDF texte| Pay
 
-  O -.->|gRPC UpdateStock| P
-  O -->|publish order.created| K
-  P -->|stock.updated / stock.low / product.updated| K
+  O -->|gRPC UpdateStock| P
+  O -->|order.created| K
+  Pay -->|payment.completed| K
+  P -->|stock.low / stock.updated| K
   A -->|account.created| K
-  Pay -->|publish payment.completed| K
-
-  K -->|order.created| Pay
-  K -->|payment.completed| O
-  K -->|order.created / payment.completed / stock.low / account.created| N
+  K --> Pay
+  K --> O
+  K --> N
 ```
 
-\* Kafka est optionnel : sans broker, REST/gRPC continuent de fonctionner et les
-producteurs/consommateurs Kafka rejouent silencieusement.
+## Communication API Gateway
+
+| Domaine | Protocole Gateway → MS | Remarque |
+|---------|------------------------|----------|
+| Auth register/login | **gRPC** | `AuthService` |
+| Auth profil / users | HTTP legacy | Pas encore dans `.proto` |
+| Produits CRUD | **gRPC** | `ProductService` |
+| Catégories / uploads | HTTP legacy | Multipart fichiers |
+| Panier | **gRPC** | `CartService` |
+| Commandes | **gRPC** | `OrderService` |
+| Paiements | **gRPC** | `PaymentService` |
+| Facture | HTTP legacy | Génération texte côté payment-service |
+| Notifications | **gRPC** | `NotificationService` |
+| GraphQL | **gRPC** | Resolvers Apollo |
 
 ## Flux principal — Achat
 
 ```mermaid
 sequenceDiagram
   participant U as Client (UI)
-  participant G as Gateway
+  participant G as Gateway (gRPC)
   participant O as Order
   participant P as Product (gRPC)
   participant K as Kafka
   participant Pay as Payment
   participant N as Notification
 
-  U->>G: POST /cart/{user}/items
-  G->>O: HTTP proxy
-  U->>G: POST /orders {fromCart:true}
-  G->>O: HTTP proxy
-  loop pour chaque article
-    O->>P: gRPC UpdateStock(-qty)
-    P-->>O: success/failure
-  end
-  O->>K: publish order.created
-  K-->>Pay: order.created
-  Pay->>Pay: enregistre paiement (RxDB)
-  Pay->>K: publish payment.completed
-  K-->>O: payment.completed
-  O->>O: status = paid
-  K-->>N: order.created / payment.completed
-  N->>N: log + RxDB
-  U->>G: GET /orders?userId=
-  G->>O: HTTP proxy
-  O-->>U: liste commandes (status: paid)
+  U->>G: POST /orders (JWT)
+  G->>O: gRPC CreateOrder
+  O->>P: gRPC UpdateStock (-qty)
+  O->>K: order.created
+  K->>Pay: consume
+  Pay->>K: payment.completed
+  K->>O: consume → status paid
+  K->>N: notifications
 ```
 
-## Données — répartition par service
+## Ports
 
-| Service | Stockage | Tables / collections |
-|--------|----------|----------------------|
-| Auth | SQLite | `users` |
-| Product | SQLite | `categories`, `products` (+ uploads/) |
-| Order | SQLite | `carts`, `orders` |
-| Payment | RxDB (mémoire) | `payments` |
-| Notification | RxDB (mémoire) | `notifications` |
-
-## Topics Kafka (résumé)
-
-| Topic | Producteurs | Consommateurs |
-|-------|-------------|---------------|
-| `order.created` | Order | Payment, Notification |
-| `payment.completed` | Payment | Order, Notification |
-| `product.updated` | Product | observabilité |
-| `stock.updated` | Product | Order |
-| `stock.low` | Product | Notification |
-| `account.created` | Auth | Notification |
-| `notification.sent` | Payment, Notification | observabilité |
+| Composant | REST | gRPC |
+|-----------|------|------|
+| API Gateway | 8080 | — (client) |
+| Auth | 3001 | 50051 |
+| Product | 3002 | 50052 |
+| Order + Cart | 3003 | 50053 |
+| Payment | 3004 | 50054 |
+| Notification | 3005 | 50055 |
+| Kafka | — | 9092 |
+| Frontend | 5173 | — |

@@ -8,11 +8,18 @@ const BASE = process.env.BASE || 'http://localhost:8080';
 async function http(method, path, body, token) {
   const headers = { 'Content-Type': 'application/json' };
   if (token) headers.Authorization = `Bearer ${token}`;
-  const res = await fetch(`${BASE}${path}`, {
-    method,
-    headers,
-    body: body ? JSON.stringify(body) : undefined,
-  });
+  let res;
+  try {
+    res = await fetch(`${BASE}${path}`, {
+      method,
+      headers,
+      body: body ? JSON.stringify(body) : undefined,
+    });
+  } catch (e) {
+    throw new Error(
+      `${method} ${path} — connexion impossible (${e.message}). Lancez \`npm run dev\` ou \`npm run dev:kafka\` dans marketplace-microservices.`
+    );
+  }
   const text = await res.text();
   let data;
   try {
@@ -26,7 +33,11 @@ async function http(method, path, body, token) {
 async function register(payload) {
   const r = await http('POST', '/auth/register', payload);
   if (r.ok) return r.data;
-  if (r.status === 409) return { existing: true, email: payload.email };
+  const err = typeof r.data === 'object' ? r.data?.error || '' : String(r.data || '');
+  if (r.status === 409 || /UNIQUE|déjà utilisé|déjà pris/i.test(err)) {
+    console.log('  ✓', payload.email, '(déjà présent)');
+    return { existing: true, email: payload.email };
+  }
   throw new Error(`register ${payload.email}: ${JSON.stringify(r.data)}`);
 }
 

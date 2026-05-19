@@ -1,5 +1,5 @@
-### Tests REST manuels (REST Client / Thunder Client)
-### Adapter @host si vous attaquez directement un microservice au lieu de la passerelle.
+### Tests API Marketplace (REST Client / Thunder Client)
+### Passerelle : http://localhost:8080 — Interface web : http://localhost:5173
 
 @host = http://localhost:8080
 @adminEmail = admin@local.test

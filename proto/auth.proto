@@ -2,46 +2,56 @@ syntax = "proto3";
 
 package auth;
 
+// AuthService exposes user registration, login, and token validation endpoints.
 service AuthService {
+  // Register a new user account.
   rpc Register(RegisterRequest) returns (RegisterResponse);
+  // Authenticate a user and return an access token.
   rpc Login(LoginRequest) returns (LoginResponse);
+  // Validate a previously issued token.
   rpc ValidateToken(TokenRequest) returns (TokenResponse);
 }
 
+// Request payload for user registration.
 message RegisterRequest {
-  string username = 1;
-  string email = 2;
-  string password = 3;
-  string role = 4;
+  string username = 1; // Username choisi par l'utilisateur
+  string email = 2; // Adresse email de l'utilisateur
+  string password = 3; // Mot de passe en clair (doit être hashé côté serveur)
+  string role = 4; // Rôle d'utilisateur (ex : user, seller, admin)
 }
 
+// Response after attempting registration.
 message RegisterResponse {
-  bool success = 1;
-  string message = 2;
-  string user_id = 3;
+  bool success = 1; // Indique si l'opération a réussi
+  string message = 2; // Message d'état ou d'erreur
+  string user_id = 3; // Identifiant de l'utilisateur créé
 }
 
+// Request payload for user login.
 message LoginRequest {
-  string email = 1;
-  string password = 2;
+  string email = 1; // Email utilisé pour l'authentification
+  string password = 2; // Mot de passe associé
 }
 
+// Response returned after login.
 message LoginResponse {
-  bool success = 1;
-  string token = 2;
-  string role = 3;
-  string user_id = 4;
-  string message = 5;
+  bool success = 1; // Indique si l'authentification a réussi
+  string token = 2; // Jeton JWT ou équivalent
+  string role = 3; // Rôle de l'utilisateur authentifié
+  string user_id = 4; // Identifiant de l'utilisateur
+  string message = 5; // Message d'information ou d'erreur
 }
 
+// Request to validate an authentication token.
 message TokenRequest {
-  string token = 1;
+  string token = 1; // Jeton à valider
 }
 
+// Response containing validation result and user details.
 message TokenResponse {
-  bool valid = 1;
-  string user_id = 2;
-  string role = 3;
-  string email = 4;
-  string message = 5;
+  bool valid = 1; // Indique si le jeton est valide
+  string user_id = 2; // Identifiant de l'utilisateur associé
+  string role = 3; // Rôle de l'utilisateur associé
+  string email = 4; // Adresse email de l'utilisateur associé
+  string message = 5; // Message d'information ou d'erreur
 }

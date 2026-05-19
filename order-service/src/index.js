@@ -7,7 +7,9 @@ import Database from 'better-sqlite3';
 import { v4 as uuidv4 } from 'uuid';
 import * as grpc from '@grpc/grpc-js';
 import * as protoLoader from '@grpc/proto-loader';
-import { Kafka } from 'kafkajs';
+import { createKafka, logKafkaMode, ensureKafkaTopics } from '../../shared/kafka.mjs';
+import { sendNotification, normalizeEmail } from '../../shared/notify.mjs';
+import { resolveUserEmail } from '../../shared/user-email.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PROTO_DIR = path.join(__dirname, '../../proto');
@@ -16,29 +18,15 @@ const PRODUCT_PROTO_PATH = path.join(PROTO_DIR, 'product.proto');
 const DB_PATH = process.env.ORDER_DB_PATH || path.join(__dirname, '../data/orders.db');
 const REST_PORT = Number(process.env.PORT || 3003);
 const GRPC_PORT = process.env.GRPC_PORT || '50053';
-const KAFKA_BROKERS = (process.env.KAFKA_BROKERS || 'localhost:9092').split(',');
 const GRPC_PRODUCT = process.env.GRPC_PRODUCT || 'localhost:50052';
-const NOTIFICATION_URL = process.env.NOTIFICATION_URL || 'http://localhost:3005';
 const PAYMENT_URL = process.env.PAYMENT_URL || 'http://localhost:3004';
 
-async function notifyDirect(type, payload, recipient) {
-  try {
-    await fetch(`${NOTIFICATION_URL}/notifications`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ type, payload, recipient: recipient || 'system@localhost' }),
-    });
-  } catch {
-    /* */
-  }
-}
-
-async function triggerPaymentRest({ orderId, amount, userEmail }) {
+async function triggerPaymentRest({ orderId, amount, userEmail, userId }) {
   try {
     await fetch(`${PAYMENT_URL}/payments`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ orderId, amount, paymentMethod: 'rest-auto', userEmail }),
+      body: JSON.stringify({ orderId, amount, paymentMethod: 'rest-auto', userEmail, userId }),
     });
   } catch {
     /* paiement optionnel si service down */
@@ -64,15 +52,9 @@ db.exec(`
   );
 `);
 
-const kafka = new Kafka({
-  clientId: 'order-service',
-  brokers: KAFKA_BROKERS,
-  connectionTimeout: 4000,
-  requestTimeout: 15000,
-  retry: { initialRetryTime: 200, retries: 3 },
-});
-const producer = kafka.producer();
-const consumer = kafka.consumer({ groupId: 'order-service-events' });
+const kafka = createKafka('order-service');
+const producer = kafka?.producer();
+const consumer = kafka?.consumer({ groupId: 'order-service-events' });
 let producerReady = false;
 
 const productPackageDef = protoLoader.loadSync(PRODUCT_PROTO_PATH, {
@@ -98,7 +80,7 @@ function updateStockGrpc(productId, delta) {
 }
 
 async function ensureProducer() {
-  if (producerReady) return;
+  if (!producer || producerReady) return;
   try {
     await producer.connect();
     producerReady = true;
@@ -128,7 +110,12 @@ function setOrderStatus(id, status) {
 }
 
 async function startEventsConsumer() {
+  if (!consumer) {
+    logKafkaMode('order-service');
+    return;
+  }
   try {
+    await ensureKafkaTopics(kafka);
     await consumer.connect();
     await consumer.subscribe({
       topics: ['stock.updated', 'payment.completed'],
@@ -255,16 +242,12 @@ app.post('/orders', async (req, res) => {
   ).run(id, userId, JSON.stringify(items), total, status);
   saveCart(userId, []);
   const row = db.prepare('SELECT * FROM orders WHERE id = ?').get(id);
-  const kafkaOk = await publishOrderCreated({
-    orderId: id,
-    userId,
-    userEmail,
-    total,
-    items,
-  }).catch(() => false);
+  const email = await resolveUserEmail(userId, userEmail);
+  const orderPayload = { orderId: id, userId, userEmail: email, total, items };
+  const kafkaOk = await publishOrderCreated(orderPayload).catch(() => false);
+  if (!kafkaOk) await sendNotification('order.created', orderPayload, email);
   if (!kafkaOk) {
-    await notifyDirect('order.created', { orderId: id, userId, total, items }, userEmail);
-    triggerPaymentRest({ orderId: id, amount: total, userEmail }).catch(() => {});
+    triggerPaymentRest({ orderId: id, amount: total, userEmail: email, userId }).catch(() => {});
   }
   res.status(201).json({
     id: row.id,
@@ -361,7 +344,7 @@ const orderProto = grpc.loadPackageDefinition(packageDefinition).order;
 const grpcServer = new grpc.Server();
 grpcServer.addService(orderProto.OrderService.service, {
   CreateOrder: async (call, cb) => {
-    const { user_id, items = [] } = call.request;
+    const { user_id, items = [], user_email: userEmail = '' } = call.request;
     const arr = items.map((i) => ({
       productId: i.product_id,
       quantity: i.quantity,
@@ -387,10 +370,12 @@ grpcServer.addService(orderProto.OrderService.service, {
        VALUES (?, ?, ?, ?, ?, datetime('now'))`
     ).run(id, user_id, JSON.stringify(arr), total, status);
     const row = db.prepare('SELECT * FROM orders WHERE id = ?').get(id);
-    const kafkaOk = await publishOrderCreated({ orderId: id, userId: user_id, total, items: arr }).catch(() => false);
+    const email = await resolveUserEmail(user_id, userEmail);
+    const orderPayload = { orderId: id, userId: user_id, userEmail: email, total, items: arr };
+    const kafkaOk = await publishOrderCreated(orderPayload).catch(() => false);
+    if (!kafkaOk) await sendNotification('order.created', orderPayload, email);
     if (!kafkaOk) {
-      await notifyDirect('order.created', { orderId: id, userId: user_id, total, items: arr }, '');
-      triggerPaymentRest({ orderId: id, amount: total, userEmail: '' }).catch(() => {});
+      triggerPaymentRest({ orderId: id, amount: total, userEmail: email, userId: user_id }).catch(() => {});
     }
     cb(null, orderGrpcRow(row));
   },
@@ -409,6 +394,51 @@ grpcServer.addService(orderProto.OrderService.service, {
       .prepare('SELECT * FROM orders WHERE user_id = ? ORDER BY created_at DESC')
       .all(call.request.user_id);
     cb(null, { orders: rows.map((row) => orderGrpcRow(row)) });
+  },
+});
+
+function cartGrpcResponse(userId, items, ok = true, message = 'ok') {
+  return { success: ok, message, user_id: userId, items_json: JSON.stringify(items) };
+}
+
+grpcServer.addService(orderProto.CartService.service, {
+  GetCart: (call, cb) => {
+    cb(null, cartGrpcResponse(call.request.user_id, parseCart(call.request.user_id)));
+  },
+  AddItem: (call, cb) => {
+    const { user_id, product_id, quantity, unit_price } = call.request;
+    if (!user_id || !product_id || !quantity || unit_price == null) {
+      return cb(null, cartGrpcResponse(user_id || '', [], false, 'champs manquants'));
+    }
+    const items = parseCart(user_id);
+    const idx = items.findIndex((i) => i.productId === product_id);
+    const entry = { productId: product_id, quantity: Number(quantity), unitPrice: Number(unit_price) };
+    if (idx >= 0) items[idx] = { ...items[idx], ...entry };
+    else items.push(entry);
+    saveCart(user_id, items);
+    cb(null, cartGrpcResponse(user_id, items));
+  },
+  UpdateItem: (call, cb) => {
+    const { user_id, product_id, quantity } = call.request;
+    const qty = Number(quantity);
+    if (!Number.isFinite(qty) || qty < 1) {
+      return cb(null, cartGrpcResponse(user_id, parseCart(user_id), false, 'quantity invalide'));
+    }
+    const items = parseCart(user_id).map((i) =>
+      i.productId === product_id ? { ...i, quantity: qty } : i
+    );
+    saveCart(user_id, items);
+    cb(null, cartGrpcResponse(user_id, items));
+  },
+  RemoveItem: (call, cb) => {
+    const { user_id, product_id } = call.request;
+    const items = parseCart(user_id).filter((i) => i.productId !== product_id);
+    saveCart(user_id, items);
+    cb(null, cartGrpcResponse(user_id, items));
+  },
+  ClearCart: (call, cb) => {
+    db.prepare('DELETE FROM carts WHERE user_id = ?').run(call.request.user_id);
+    cb(null, cartGrpcResponse(call.request.user_id, []));
   },
 });
 

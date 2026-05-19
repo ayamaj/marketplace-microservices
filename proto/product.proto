@@ -2,73 +2,90 @@ syntax = "proto3";
 
 package product;
 
+// ProductService gère les opérations CRUD sur les produits du catalogue.
 service ProductService {
+  // Créer un nouveau produit.
   rpc CreateProduct(ProductRequest) returns (ProductResponse);
+  // Récupérer un produit par identifiant.
   rpc GetProduct(ProductId) returns (ProductResponse);
+  // Mettre à jour les informations d'un produit.
   rpc UpdateProduct(UpdateRequest) returns (ProductResponse);
+  // Supprimer un produit.
   rpc DeleteProduct(ProductId) returns (DeleteResponse);
+  // Mettre à jour le stock d'un produit.
   rpc UpdateStock(StockRequest) returns (StockResponse);
+  // Lister les produits avec filtre de recherche.
   rpc ListProducts(ListRequest) returns (ListResponse);
 }
 
+// Requête pour créer un produit.
 message ProductRequest {
-  string title = 1;
-  string description = 2;
-  double price = 3;
-  int32 stock = 4;
-  string category = 5;
-  string seller_id = 6;
-  string image = 7;
+  string title = 1; // Titre du produit
+  string description = 2; // Description détaillée
+  double price = 3; // Prix unitaire
+  int32 stock = 4; // Quantité disponible
+  string category = 5; // Catégorie du produit
+  string seller_id = 6; // Identifiant du vendeur
+  string image = 7; // URL ou chemin de l'image
 }
 
+// Requête pour mettre à jour un produit existant.
 message UpdateRequest {
-  string id = 1;
-  string title = 2;
-  string description = 3;
-  double price = 4;
-  int32 stock = 5;
-  string category = 6;
-  string image = 7;
+  string id = 1; // Identifiant du produit à modifier
+  string title = 2; // Nouveau titre du produit
+  string description = 3; // Nouvelle description
+  double price = 4; // Nouveau prix
+  int32 stock = 5; // Nouvelle quantité en stock
+  string category = 6; // Nouvelle catégorie
+  string image = 7; // Nouvelle image
 }
 
+// Identifiant de produit pour les requêtes simples.
 message ProductId {
-  string id = 1;
+  string id = 1; // Identifiant du produit
 }
 
+// Réponse générale pour les produits.
 message ProductResponse {
-  bool success = 1;
-  string message = 2;
-  string id = 3;
-  string title = 4;
-  string description = 5;
-  double price = 6;
-  int32 stock = 7;
-  string category = 8;
-  string seller_id = 9;
-  string image = 10;
+  bool success = 1; // Indique si l'opération a réussi
+  string message = 2; // Message d'état ou d'erreur
+  string id = 3; // Identifiant du produit
+  string title = 4; // Titre du produit
+  string description = 5; // Description du produit
+  double price = 6; // Prix du produit
+  int32 stock = 7; // Stock disponible
+  string category = 8; // Catégorie du produit
+  string seller_id = 9; // Identifiant du vendeur
+  string image = 10; // URL ou chemin de l'image
 }
 
+// Réponse pour la suppression d'un produit.
 message DeleteResponse {
-  bool success = 1;
-  string message = 2;
+  bool success = 1; // Indique si la suppression a réussi
+  string message = 2; // Message d'état ou d'erreur
 }
 
+// Requête pour ajuster le stock d'un produit.
 message StockRequest {
-  string id = 1;
-  int32 quantity_delta = 2;
+  string id = 1; // Identifiant du produit
+  int32 quantity_delta = 2; // Variation de stock positive ou négative
 }
 
+// Réponse après mise à jour de stock.
 message StockResponse {
-  bool success = 1;
-  string message = 2;
-  int32 stock = 3;
+  bool success = 1; // Indique si l'opération a réussi
+  string message = 2; // Message d'état ou d'erreur
+  int32 stock = 3; // Stock résultant après mise à jour
 }
 
+// Requête de liste de produits avec filtres.
 message ListRequest {
-  string search = 1;
-  string category = 2;
+  string search = 1; // Terme de recherche pour le titre ou la description
+  string category = 2; // Filtrer par catégorie
+  string seller_id = 3; // Filtrer par vendeur
 }
 
+// Réponse contenant plusieurs produits.
 message ListResponse {
-  repeated ProductResponse products = 1;
+  repeated ProductResponse products = 1; // Liste des produits retournés
 }

@@ -2,47 +2,60 @@ syntax = "proto3";
 
 package payment;
 
+// PaymentService gère le traitement, la vérification et l'historique des paiements.
 service PaymentService {
+  // Traiter un paiement pour une commande.
   rpc ProcessPayment(PaymentRequest) returns (PaymentResponse);
+  // Vérifier le statut d'un paiement existant.
   rpc VerifyPayment(PaymentVerifyRequest) returns (PaymentVerifyResponse);
+  // Récupérer les détails d'un paiement par identifiant.
   rpc GetPayment(PaymentId) returns (PaymentResponse);
+  // Lister l'historique global des paiements.
   rpc ListHistory(HistoryRequest) returns (HistoryResponse);
 }
 
+// Requête pour initier un paiement.
 message PaymentRequest {
-  string order_id = 1;
-  double amount = 2;
-  string payment_method = 3;
+  string order_id = 1; // Identifiant de la commande associée
+  double amount = 2; // Montant à payer
+  string payment_method = 3; // Méthode de paiement (ex : card, paypal)
+  string user_email = 4; // Email du payeur
 }
 
+// Réponse commune pour les opérations de paiement.
 message PaymentResponse {
-  bool success = 1;
-  string message = 2;
-  string id = 3;
-  string order_id = 4;
-  double amount = 5;
-  string status = 6;
-  string payment_method = 7;
+  bool success = 1; // Indique si l'opération a réussi
+  string message = 2; // Message d'état ou d'erreur
+  string id = 3; // Identifiant du paiement
+  string order_id = 4; // Identifiant de la commande liée
+  double amount = 5; // Montant traité
+  string status = 6; // Statut du paiement (ex : completed, failed)
+  string payment_method = 7; // Méthode de paiement utilisée
 }
 
+// Requête pour vérifier un paiement par identifiant.
 message PaymentVerifyRequest {
-  string id = 1;
+  string id = 1; // Identifiant du paiement à vérifier
 }
 
+// Résultat de la vérification de paiement.
 message PaymentVerifyResponse {
-  bool success = 1;
-  string message = 2;
-  string status = 3;
+  bool success = 1; // Indique si la vérification a réussi
+  string message = 2; // Message d'information ou d'erreur
+  string status = 3; // Statut actuel du paiement
 }
 
+// Identifiant de paiement utilisé pour les recherches.
 message PaymentId {
-  string id = 1;
+  string id = 1; // Identifiant du paiement
 }
 
+// Requête pour récupérer un historique de paiements.
 message HistoryRequest {
-  int32 limit = 1;
+  int32 limit = 1; // Nombre maximum de paiements à retourner
 }
 
+// Historique des paiements sous forme de liste.
 message HistoryResponse {
-  repeated PaymentResponse payments = 1;
+  repeated PaymentResponse payments = 1; // Liste des paiements retournés
 }

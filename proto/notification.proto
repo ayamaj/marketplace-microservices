@@ -2,35 +2,44 @@ syntax = "proto3";
 
 package notification;
 
+// NotificationService gère l'envoi et la récupération de notifications.
 service NotificationService {
+  // Envoyer une notification à un destinataire.
   rpc SendNotification(NotificationRequest) returns (NotificationResponse);
+  // Lister les notifications pour un destinataire donné.
   rpc ListNotifications(ListRequest) returns (ListResponse);
 }
 
+// Requête pour créer une notification.
 message NotificationRequest {
-  string type = 1;
-  string payload_json = 2;
-  string recipient_email = 3;
+  string type = 1; // Type de notification (ex : order_created, payment_failed)
+  string payload_json = 2; // Données de notification encodées en JSON
+  string recipient_email = 3; // Email du destinataire de la notification
 }
 
+// Réponse après envoi de notification.
 message NotificationResponse {
-  bool success = 1;
-  string message = 2;
-  string id = 3;
+  bool success = 1; // Indique si l'envoi a réussi
+  string message = 2; // Message d'état ou d'erreur
+  string id = 3; // Identifiant de la notification créée
 }
 
+// Requête pour lister les notifications.
 message ListRequest {
-  int32 limit = 1;
+  int32 limit = 1; // Nombre maximum de notifications à retourner
+  string recipient_email = 2; // Email pour lequel récupérer les notifications
 }
 
+// Réponse contenant une liste de notifications.
 message ListResponse {
-  repeated NotificationEntry entries = 1;
+  repeated NotificationEntry entries = 1; // Liste des notifications reçues
 }
 
+// Entrée unique de notification dans la liste.
 message NotificationEntry {
-  string id = 1;
-  string type = 2;
-  string payload_json = 3;
-  string recipient_email = 4;
-  string created_at = 5;
+  string id = 1; // Identifiant unique de la notification
+  string type = 2; // Type de notification
+  string payload_json = 3; // Contenu de la notification au format JSON
+  string recipient_email = 4; // Email du destinataire
+  string created_at = 5; // Horodatage de création de la notification
 }
